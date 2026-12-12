@@ -66,10 +66,14 @@ export interface Calls {
   gen: number;
   edit: number;
   speech: number;
+  music: number;
+  musicBodies: any[];
 }
 
-export function fakeDeepInfra(opts: { failEditOnce?: boolean } = {}) {
-  const calls: Calls = { chat: [], gen: 0, edit: 0, speech: 0 };
+export const SCORE = { prompt: "dark ambient, low strings, sparse piano, 70 bpm, rain texture, instrumental, no vocals, cinematic underscore", mood: "melancholic", bpm: 70 };
+
+export function fakeDeepInfra(opts: { failEditOnce?: boolean; musicRejectsFullBody?: boolean } = {}) {
+  const calls: Calls = { chat: [], gen: 0, edit: 0, speech: 0, music: 0, musicBodies: [] };
   const imgA = png("#222222");
   const imgB = png("#bbbbbb");
   let editFailed = false;
@@ -81,9 +85,9 @@ export function fakeDeepInfra(opts: { failEditOnce?: boolean } = {}) {
     if (u.endsWith("/v1/openai/chat/completions")) {
       const body = JSON.parse(String(init!.body));
       const sys: string = body.messages[0].content;
-      const role = sys.includes("story analyst") ? "analyst" : sys.includes("art director") ? "art" : "storyboard";
+      const role = sys.includes("music director") ? "music" : sys.includes("story analyst") ? "analyst" : sys.includes("art director") ? "art" : "storyboard";
       calls.chat.push(role);
-      const content = role === "analyst" ? BIBLE : role === "art" ? STYLE : BOARD;
+      const content = role === "analyst" ? BIBLE : role === "art" ? STYLE : role === "music" ? SCORE : BOARD;
       // first answer wrapped in a markdown fence to exercise extractJson
       return json({ choices: [{ message: { content: "```json\n" + JSON.stringify(content) + "\n```" } }] });
     }
@@ -105,6 +109,13 @@ export function fakeDeepInfra(opts: { failEditOnce?: boolean } = {}) {
       const body = JSON.parse(String(init!.body));
       const words = String(body.input).split(/\s+/).length;
       return new Response(new Uint8Array(wav(Math.max(0.5, words * 0.12))), { headers: { "content-type": "audio/wav" } });
+    }
+    if (u.endsWith("/v1/inference/ACE-Step/acestep-v15-xl-sft")) {
+      const body = JSON.parse(String(init!.body));
+      calls.musicBodies.push(body);
+      if (opts.musicRejectsFullBody && "duration" in body) return json({ detail: [{ msg: "extra field" }] }, 422);
+      calls.music++;
+      return json({ audio: "data:audio/wav;base64," + wav(4).toString("base64"), output_format: "wav" });
     }
     return json({ detail: `unexpected ${u}` }, 404);
   }) as typeof fetch;

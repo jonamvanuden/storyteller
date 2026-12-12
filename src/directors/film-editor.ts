@@ -40,7 +40,7 @@ export function editTimeline(
     height: cfg.height,
     duration: round(t),
     shots,
-    music: cfg.music,
+    music: null,
   };
 }
 

@@ -10,11 +10,12 @@ import { storyboard } from "./directors/storyboard-director.js";
 import { drawPanel } from "./directors/panel-artist.js";
 import { editTimeline } from "./directors/film-editor.js";
 import { renderTimeline } from "./engine/render.js";
+import { scoreFilm } from "./directors/music-director.js";
 import { mediaDuration } from "./engine/ffmpeg.js";
 import { pool } from "./util.js";
 import type { Cast, NarrationClip, Shot, StoryBible, Storyboard, Style, Timeline, World } from "./types.js";
 
-export const STAGES = ["analyze", "style", "cast", "world", "storyboard", "panels", "narrate", "timeline", "render"] as const;
+export const STAGES = ["analyze", "style", "cast", "world", "storyboard", "panels", "narrate", "timeline", "music", "render"] as const;
 export type Stage = (typeof STAGES)[number];
 
 /** What each stage writes. A stage is skipped when its output exists (resumable). */
@@ -27,10 +28,21 @@ const OUTPUT: Record<Stage, string> = {
   panels: "shots/.done",
   narrate: "narration.json",
   timeline: "timeline.json",
+  music: "music.json",
   render: "renders/film.mp4",
 };
 
 const KOKORO_VOICES = { male: "am_michael", female: "af_heart", neutral: "am_michael" } as const;
+
+/** Music only depends on the story and storyboard, not on panels, voice or timing tweaks. */
+const MUSIC_INVALIDATED_BY: Stage[] = ["analyze", "style", "storyboard", "music"];
+
+export interface MusicInfo {
+  mode: "ai" | "file" | "none";
+  file: string | null;
+  prompt?: string;
+  mood?: string;
+}
 
 export interface RunOptions {
   /** Re-run from this stage onward (discarding its and later outputs). */
@@ -87,7 +99,12 @@ export class Production {
   /** Delete a stage's output and everything downstream of it. */
   async invalidate(stage: Stage) {
     for (const s of STAGES.slice(STAGES.indexOf(stage))) {
+      if (s === "music" && !MUSIC_INVALIDATED_BY.includes(stage)) continue;
       await this.project.remove(OUTPUT[s]);
+      if (s === "music") {
+        await this.project.remove("audio/music.mp3");
+        await this.project.remove("audio/music.wav");
+      }
       if (s === "cast") await this.project.remove("characters");
       if (s === "world") await this.project.remove("locations");
       if (s === "panels") await this.project.remove("shots");
@@ -171,9 +188,13 @@ export class Production {
         this.log(`  ${tl.shots.length} shots, ${tl.duration.toFixed(1)}s`);
         break;
       }
+      case "music": {
+        await p.writeJson("music.json", await this.makeMusic());
+        break;
+      }
       case "render": {
         const tl = await p.readJson<Timeline>("timeline.json");
-        if (this.cfg.music) tl.music = this.cfg.music;
+        tl.music = await this.musicTrack();
         const out = await renderTimeline(p, tl, {
           motion: this.cfg.motion,
           captions: this.cfg.captions,
@@ -186,6 +207,39 @@ export class Production {
         break;
       }
     }
+  }
+
+  private async makeMusic(): Promise<MusicInfo> {
+    const p = this.project;
+    if (this.cfg.musicMode === "none") {
+      this.log("  no music");
+      return { mode: "none", file: null };
+    }
+    if (this.cfg.music) {
+      this.log(`  using your track: ${this.cfg.music}`);
+      return { mode: "file", file: this.cfg.music };
+    }
+    if (this.cfg.musicMode === "file") {
+      this.log("  ⚠ music set to your own track but none uploaded — no music");
+      return { mode: "none", file: null };
+    }
+    const tl = await p.readJson<Timeline>("timeline.json");
+    const brief = await scoreFilm(this.di, await this.bible(), await this.style(), await p.readJson<Storyboard>("storyboard.json"), tl.duration, this.cfg.musicHint);
+    this.log(`  score: ${brief.prompt}`);
+    // a few seconds longer than the film so the end fade never hits the loop point
+    const audio = await this.di.generateMusic(brief.prompt, Math.min(240, Math.ceil(tl.duration) + 6));
+    const rel = `audio/music.${audio.subarray(0, 4).toString("ascii") === "RIFF" ? "wav" : "mp3"}`;
+    await p.write(rel, audio);
+    return { mode: "ai", file: rel, prompt: brief.prompt, mood: brief.mood };
+  }
+
+  /** Track for the render: settings/CLI file wins, else the music stage's output. */
+  private async musicTrack(): Promise<string | null> {
+    if (this.cfg.musicMode === "none") return null;
+    if (this.cfg.music) return this.cfg.music;
+    if (!this.project.has("music.json")) return null;
+    const m = await this.project.readJson<MusicInfo>("music.json");
+    return m.mode === "none" ? null : m.file;
   }
 
   private async narrateShot(shot: Shot, bible: StoryBible): Promise<NarrationClip> {

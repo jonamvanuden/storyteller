@@ -29,10 +29,13 @@ describe("full production with a fake DeepInfra", () => {
     expect(calls.gen).toBe(2 + 2 + 3 + 1);
     expect(calls.edit).toBe(3);
     expect(calls.speech).toBe(5); // silent shot is not narrated
+    expect(calls.music).toBe(0); // own track supplied
+    expect(JSON.parse(readFileSync(path.join(dir, "music.json"), "utf8"))).toMatchObject({ mode: "file", file: music });
     expect(logs.some((l) => l.includes("reference edit failed"))).toBe(true);
 
     const tl = JSON.parse(readFileSync(path.join(dir, "timeline.json"), "utf8")) as Timeline;
     expect(tl.shots).toHaveLength(6);
+    expect(tl.music).toBeNull(); // timeline no longer decides music; render resolves it
     const dur = parseFloat(probe(out!, "format=duration"));
     expect(Math.abs(dur - tl.duration)).toBeLessThan(0.35);
     expect(probe(out!, "stream=width")).toContain("360");

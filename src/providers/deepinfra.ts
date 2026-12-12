@@ -129,6 +129,37 @@ export class DeepInfra {
     return decodeImageResponse(await res.json());
   }
 
+  /** Instrumental score from a text brief. Tries the full parameter set, then a minimal body. */
+  async generateMusic(prompt: string, seconds: number): Promise<Buffer> {
+    const path = `/v1/inference/${this.cfg.musicModel}`;
+    const full = {
+      prompt,
+      lyrics: "[instrumental]",
+      instrumental: true,
+      duration: Math.round(seconds),
+      response_format: "mp3",
+    };
+    const minimal = { prompt, lyrics: "[instrumental]", response_format: "mp3" };
+    let res: Response;
+    try {
+      res = await this.request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(full) });
+    } catch (e) {
+      if (!(e instanceof DeepInfraError) || e.status !== 422) throw e;
+      res = await this.request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(minimal) });
+    }
+    const type = res.headers.get("content-type") ?? "";
+    if (!type.includes("json")) return Buffer.from(await res.arrayBuffer());
+    const j = (await res.json()) as { audio?: string | null; url?: string };
+    const audio = j.audio ?? j.url;
+    if (!audio) throw new Error("music response had no audio");
+    if (/^https?:\/\//.test(audio)) {
+      const dl = await this.fetch(audio);
+      if (!dl.ok) throw new Error(`could not download music: HTTP ${dl.status}`);
+      return Buffer.from(await dl.arrayBuffer());
+    }
+    return Buffer.from(audio.replace(/^data:[^;]+;base64,/, ""), "base64");
+  }
+
   /** The narrator. Returns WAV bytes. */
   async speak(text: string): Promise<Buffer> {
     try {

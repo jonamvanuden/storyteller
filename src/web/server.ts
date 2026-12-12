@@ -25,7 +25,9 @@ interface Job {
   listeners: Set<http.ServerResponse>;
 }
 
-const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume"] as const;
+const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint"] as const;
+const MUSIC_KEYS = ["musicMode", "musicHint", "music"] as const;
+const AUDIO_EXT = [".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"];
 
 const MIME: Record<string, string> = {
   ".png": "image/png",
@@ -34,6 +36,10 @@ const MIME: Record<string, string> = {
   ".webp": "image/webp",
   ".wav": "audio/wav",
   ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+  ".ogg": "audio/ogg",
+  ".flac": "audio/flac",
+  ".aac": "audio/aac",
   ".mp4": "video/mp4",
   ".json": "application/json",
   ".txt": "text/plain; charset=utf-8",
@@ -104,6 +110,7 @@ export function createStudio(opts: StudioOptions) {
       world: await read("world.json"),
       storyboard: await read("storyboard.json"),
       timeline: await read("timeline.json"),
+      music: await read("music.json"),
       files,
       job: { running: j.running, task: j.task, error: j.error },
     };
@@ -190,6 +197,24 @@ export function createStudio(opts: StudioOptions) {
         return;
       }
 
+      if (action === "music" && method === "POST") {
+        const p = new Project(projectDir(id));
+        if (!p.has("script.txt")) throw new HttpError(404, "no such project");
+        if (job(id).running) throw new HttpError(409, "busy");
+        const name = String(req.headers["x-filename"] ?? "track.mp3");
+        const ext = path.extname(name).toLowerCase();
+        if (!AUDIO_EXT.includes(ext)) throw new HttpError(400, `unsupported audio type ${ext || "(none)"}`);
+        const data = await readRaw(req, 60_000_000);
+        if (!data.length) throw new HttpError(400, "empty file");
+        await p.remove("music");
+        const rel = `music/upload${ext}`;
+        await p.write(rel, data);
+        const old = p.has("settings.json") ? await p.readJson<Record<string, unknown>>("settings.json") : {};
+        await p.writeJson("settings.json", { ...old, musicMode: "file", music: rel });
+        await production(id).invalidate("music");
+        return json(res, { ok: true, file: rel }, 201);
+      }
+
       if (method !== "POST" && method !== "PUT") throw new HttpError(405, "method not allowed");
       const body = await readBody(req);
       const p = new Project(projectDir(id));
@@ -202,8 +227,17 @@ export function createStudio(opts: StudioOptions) {
           return json(res, { ok: true, note: "re-run from analyze to apply" });
         }
         case "settings": {
-          await p.writeJson("settings.json", pickSettings(body));
-          return json(res, { ok: true });
+          const old = p.has("settings.json") ? await p.readJson<Record<string, unknown>>("settings.json") : {};
+          const next: Record<string, unknown> = { ...old, ...pickSettings(body) };
+          for (const k of ["styleHint", "musicHint", "targetSeconds"]) if (body[k] === "" || body[k] === null) delete next[k];
+          if (next.musicMode !== "file") delete next.music;
+          await p.writeJson("settings.json", next);
+          const musicChanged = MUSIC_KEYS.some((k) => JSON.stringify(old[k]) !== JSON.stringify(next[k]));
+          if (musicChanged) {
+            if (job(id).running) throw new HttpError(409, "busy");
+            await production(id).invalidate("music");
+          }
+          return json(res, { ok: true, musicChanged });
         }
         case "run": {
           const from = body.from as Stage | undefined;
@@ -270,6 +304,17 @@ function json(res: http.ServerResponse, data: unknown, status = 200) {
   res.end(JSON.stringify(data));
 }
 
+async function readRaw(req: http.IncomingMessage, limit: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += (chunk as Buffer).length;
+    if (size > limit) throw new HttpError(413, "file too large");
+    chunks.push(chunk as Buffer);
+  }
+  return Buffer.concat(chunks);
+}
+
 async function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   let raw = "";
   for await (const chunk of req) {
@@ -292,12 +337,14 @@ function pickSettings(input: unknown): Partial<StorytellerConfig> {
   if (out.speechSpeed !== undefined) out.speechSpeed = Number(out.speechSpeed) || 1;
   if (out.width !== undefined) out.width = Number(out.width);
   if (out.height !== undefined) out.height = Number(out.height);
+  if (out.musicVolume !== undefined) out.musicVolume = Math.min(1, Math.max(0, Number(out.musicVolume) || 0));
+  if (out.musicMode !== undefined && !["ai", "file", "none"].includes(String(out.musicMode))) delete out.musicMode;
   return out as Partial<StorytellerConfig>;
 }
 
 async function listFiles(dir: string) {
   const out: Record<string, number> = {};
-  for (const sub of ["characters", "locations", "shots", "audio", "renders"]) {
+  for (const sub of ["characters", "locations", "shots", "audio", "music", "renders"]) {
     const base = path.join(dir, sub);
     if (!existsSync(base)) continue;
     const walk = async (d: string) => {

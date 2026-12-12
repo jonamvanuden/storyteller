@@ -22,7 +22,9 @@ Stages: ${STAGES.join(" → ")}
 
 Options
   --style "<look>"         force a manga look, e.g. "black and white manga with red accents"
-  --music <file>           background track (auto-ducked under the narrator)
+  --music <file>           use your own background track instead of the AI score
+  --music-hint "<style>"   steer the AI score, e.g. "lo-fi piano" or "taiko drums and dark synths"
+  --no-music               no background music
   --music-volume <0-1>     default 0.35
   --voice <id>             Kokoro voice (am_michael, af_heart, bm_george, ...); default auto
   --speed <n>              narration speed, default 1
@@ -31,7 +33,7 @@ Options
   --stepped                limited-animation "manga" camera instead of smooth moves
   --no-captions            don't burn narration captions
   --concurrency <n>        parallel API calls, default 3
-  --llm <model> --image-model <model> --edit-model <model|none> --tts <model>
+  --llm <model> --image-model <model> --edit-model <model|none> --tts <model> --music-model <model>
 
 Env: DEEPINFRA_API_KEY (required for generation stages), read from the shell or a .env file
      in the current folder (see .env.example).`;
@@ -46,6 +48,8 @@ async function main() {
       style: { type: "string" },
       music: { type: "string" },
       "music-volume": { type: "string" },
+      "music-hint": { type: "string" },
+      "no-music": { type: "boolean" },
       voice: { type: "string" },
       speed: { type: "string" },
       landscape: { type: "boolean" },
@@ -58,6 +62,7 @@ async function main() {
       "image-model": { type: "string" },
       "edit-model": { type: "string" },
       tts: { type: "string" },
+      "music-model": { type: "string" },
       "voice-too": { type: "boolean" },
       port: { type: "string" },
       host: { type: "string" },
@@ -79,6 +84,8 @@ async function main() {
     styleHint: v.style ?? null,
     music: v.music ? path.resolve(v.music) : undefined,
     musicVolume: num(v["music-volume"]),
+    musicHint: v["music-hint"],
+    musicMode: v["no-music"] ? "none" : v.music ? "file" : undefined,
     voice: v.voice,
     speechSpeed: num(v.speed),
     targetSeconds: num(v.seconds) ?? null,
@@ -89,6 +96,7 @@ async function main() {
     imageModel: v["image-model"],
     editModel: v["edit-model"] === "none" ? "" : v["edit-model"],
     ttsModel: v.tts,
+    musicModel: v["music-model"],
   };
   const stage = (s?: string) => {
     if (s && !STAGES.includes(s as Stage)) throw new Error(`unknown stage "${s}" (${STAGES.join(", ")})`);

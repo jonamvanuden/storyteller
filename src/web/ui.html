@@ -112,7 +112,7 @@
 <div id="toast" class="toast hidden"></div>
 
 <script>
-const STAGES = ["analyze","style","cast","world","storyboard","panels","narrate","timeline","render"];
+const STAGES = ["analyze","style","cast","world","storyboard","panels","narrate","timeline","music","render"];
 const VOICES = [["auto","Auto (from story)"],["am_michael","Michael — US male"],["am_adam","Adam — US male"],["bm_george","George — UK male"],["af_heart","Heart — US female"],["af_bella","Bella — US female"],["bf_emma","Emma — UK female"]];
 let state = { current: null, info: null, tab: "storyboard", es: null, logs: [], poll: null };
 
@@ -170,18 +170,44 @@ function settingsForm(s = {}) {
     <div><label>Narration speed</label><input type="number" id="sSpeed" step="0.05" min="0.5" max="2" value="${esc(s.speechSpeed ?? 1)}"></div>
     <div><label class="check"><input type="checkbox" id="sStepped" ${s.motion === "stepped" ? "checked" : ""}> Stepped manga motion</label></div>
     <div><label class="check"><input type="checkbox" id="sCaptions" ${s.captions === false ? "" : "checked"}> Burn captions</label></div>
+    <div><label>Background music</label><select id="sMusic" onchange="musicModeChanged()">
+      <option value="ai" ${(s.musicMode || "ai") === "ai" ? "selected" : ""}>AI score (generated)</option>
+      <option value="file" ${s.musicMode === "file" ? "selected" : ""}>My own track</option>
+      <option value="none" ${s.musicMode === "none" ? "selected" : ""}>No music</option></select></div>
+    <div style="grid-column: span 2" id="musicHintBox"><label>Score style (optional)</label><input type="text" id="sMusicHint" placeholder="e.g. melancholic piano and rain ambience, or taiko drums and dark synths" value="${esc(s.musicHint)}"></div>
+    <div style="grid-column: span 2" id="musicFileBox"><label>Track (mp3, wav, m4a, ogg, flac)</label>
+      <input type="file" id="sMusicFile" accept=".mp3,.wav,.m4a,.ogg,.flac,.aac,audio/*">
+      ${s.music ? `<div class="muted" style="font-size:12px;margin-top:4px">current: ${esc(s.music.split("/").pop())}</div>` : ""}</div>
+    <div><label>Music volume <span id="volVal">${Math.round((s.musicVolume ?? 0.35) * 100)}%</span></label>
+      <input type="range" id="sMusicVol" min="0" max="1" step="0.05" value="${esc(s.musicVolume ?? 0.35)}" oninput="$('#volVal').textContent=Math.round(this.value*100)+'%'" style="width:100%"></div>
   </div>`;
+}
+function musicModeChanged() {
+  const m = $("#sMusic")?.value;
+  $("#musicHintBox")?.classList.toggle("hidden", m !== "ai");
+  $("#musicFileBox")?.classList.toggle("hidden", m !== "file");
+}
+async function uploadMusic(id) {
+  const f = $("#sMusicFile")?.files?.[0];
+  if (!f || $("#sMusic").value !== "file") return false;
+  const res = await fetch(`/api/projects/${id}/music`, { method: "POST", headers: { "x-filename": f.name }, body: f });
+  const d = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(d.error || "upload failed");
+  return true;
 }
 function readSettings() {
   const dims = { vertical: [1080, 1920], landscape: [1920, 1080], square: [1080, 1080] }[$("#sAspect").value];
   return {
-    styleHint: $("#sStyle").value.trim() || undefined,
+    styleHint: $("#sStyle").value.trim(),
     voice: $("#sVoice").value,
     width: dims[0], height: dims[1],
     targetSeconds: $("#sSeconds").value ? Number($("#sSeconds").value) : undefined,
     speechSpeed: Number($("#sSpeed").value) || 1,
     motion: $("#sStepped").checked ? "stepped" : "smooth",
     captions: $("#sCaptions").checked,
+    musicMode: $("#sMusic").value,
+    musicHint: $("#sMusicHint").value.trim(),
+    musicVolume: Number($("#sMusicVol").value),
   };
 }
 
@@ -199,10 +225,13 @@ function showNew() {
         <button class="btn" onclick="createFilm(false)">Create only</button>
       </div>
     </div>`;
+  musicModeChanged();
 }
 async function createFilm(start) {
   try {
-    const { id } = await api("/api/projects", { method: "POST", body: { name: $("#nName").value, script: $("#nScript").value, settings: readSettings(), start } });
+    const { id } = await api("/api/projects", { method: "POST", body: { name: $("#nName").value, script: $("#nScript").value, settings: readSettings(), start: false } });
+    await uploadMusic(id);
+    if (start) await api(`/api/projects/${id}/run`, { method: "POST", body: {} });
     await openProject(id, start ? "log" : "settings");
   } catch (e) { toast(e.message); }
 }
@@ -270,7 +299,21 @@ function tabFilm() {
   const tl = info.timeline;
   $("#tab").innerHTML = (src ? `<video class="video" controls src="${src}"></video>` : `<div class="empty">No film rendered yet. Hit <b>Direct</b> and it appears here.</div>`) +
     (tl ? `<div class="stats"><div><b>${tl.duration.toFixed(1)}s</b>length</div><div><b>${tl.shots.length}</b>shots</div><div><b>${tl.width}×${tl.height}</b>${tl.fps} fps</div>
-      ${src ? `<div><b><a href="${src}" download="${esc(info.id)}.mp4">↓</a></b>download</div>` : ""}</div>` : "");
+      ${src ? `<div><b><a href="${src}" download="${esc(info.id)}.mp4">↓</a></b>download</div>` : ""}</div>` : "") + musicPanel();
+}
+function musicPanel() {
+  const info = state.info, m = info.music, mode = info.settings?.musicMode || "ai";
+  const running = info.job.running;
+  const track = m?.file && !m.file.match(/^([A-Za-z]:|\/)/) ? fileUrl(m.file) : null;
+  const label = mode === "none" ? "No music" : mode === "file" ? "Your track" : "AI score";
+  return `<h2>Music</h2><div class="style">
+    <b>${label}</b>${m?.mood ? ` · <span class="muted">${esc(m.mood)}</span>` : ""}
+    ${m?.prompt ? `<code>${esc(m.prompt)}</code>` : !m && mode !== "none" ? `<div class="muted" style="margin-top:6px">Generated after the timeline step.</div>` : ""}
+    ${track ? `<audio controls preload="none" src="${track}" style="width:100%;margin-top:10px"></audio>` : ""}
+    <div class="row" style="margin-top:10px">
+      ${mode === "ai" ? `<button class="btn small" ${running || !info.timeline ? "disabled" : ""} onclick="run('music')">New score</button>` : ""}
+      <button class="btn small ghost" onclick="state.tab='settings';render()">Change music…</button>
+    </div></div>`;
 }
 
 function tabBoard() {
@@ -322,8 +365,9 @@ function tabSettings() {
     <div><label>Script</label><textarea class="script" id="eScript">${esc(info.script)}</textarea></div>
     <div class="row"><button class="btn" onclick="saveScript()">Save script</button><span class="muted" style="font-size:12px">After changing the script, re-run from <b>analyze</b>.</span></div>
     <h2>Settings</h2>${settingsForm(info.settings || {})}
-    <div class="row"><button class="btn" onclick="saveSettings()">Save settings</button><span class="muted" style="font-size:12px">Look → re-run from style · voice/speed → from narrate · format/motion/captions → re-render.</span></div>
+    <div class="row"><button class="btn" onclick="saveSettings()">Save settings</button><span class="muted" style="font-size:12px">Look → re-run from style · voice/speed → from narrate · format/motion/captions/volume → re-render · music choice → Resume.</span></div>
   </div>`;
+  musicModeChanged();
 }
 function tabLog() { $("#tab").innerHTML = `<pre class="log" id="log"></pre>`; renderLog(); const p = $("#log"); p.scrollTop = p.scrollHeight; }
 
@@ -337,7 +381,14 @@ async function redraw(id, save) {
   catch (e) { toast(e.message); }
 }
 async function saveScript() { try { await api(`/api/projects/${state.current}/script`, { method: "PUT", body: { script: $("#eScript").value } }); toast("Script saved"); await refresh(); } catch (e) { toast(e.message); } }
-async function saveSettings() { try { await api(`/api/projects/${state.current}/settings`, { method: "PUT", body: readSettings() }); toast("Settings saved"); await refresh(); } catch (e) { toast(e.message); } }
+async function saveSettings() {
+  try {
+    const r = await api(`/api/projects/${state.current}/settings`, { method: "PUT", body: readSettings() });
+    const uploaded = await uploadMusic(state.current);
+    toast(uploaded || r.musicChanged ? "Saved. Music changed: hit Resume to apply." : "Settings saved");
+    await refresh();
+  } catch (e) { toast(e.message); }
+}
 async function del() {
   if (!confirm(`Delete "${state.info.bible?.title ?? state.current}" and all its files?`)) return;
   try { await api(`/api/projects/${state.current}`, { method: "DELETE" }); showNew(); } catch (e) { toast(e.message); }

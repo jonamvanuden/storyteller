@@ -5,11 +5,11 @@ picks a manga look, casts and draws the characters, builds the world, storyboard
 (establishing shots, inserts, flashbacks, silent beats), draws every panel with consistent characters,
 narrates with one storyteller voice, and renders a finished film with camera moves, captions and music.
 
-Everything AI runs on **one DeepInfra key**: LLM (directors), FLUX (images), FLUX Kontext (character-consistent panels), Kokoro (narrator).
+Everything AI runs on **one DeepInfra key**: LLM (directors), FLUX (images), FLUX Kontext (character-consistent panels), Kokoro (narrator), ACE-Step (background score).
 Rendering is plain **ffmpeg**: no Remotion or browser needed.
 
 ```
-script.txt ─▶ analyze ─▶ style ─▶ cast ─▶ world ─▶ storyboard ─▶ panels ─▶ narrate ─▶ timeline ─▶ render ─▶ film.mp4
+script.txt ─▶ analyze ─▶ style ─▶ cast ─▶ world ─▶ storyboard ─▶ panels ─▶ narrate ─▶ timeline ─▶ music ─▶ render ─▶ film.mp4
 ```
 
 ## Install
@@ -35,7 +35,8 @@ storyteller studio            # opens http://127.0.0.1:4321
 - Live pipeline progress and log while the AI directs.
 - **Storyboard:** every panel with its narration and drawing prompt. Edit either one and hit *Save & redraw* to regenerate just that shot (and re-narrate it if the text changed), then re-edit and re-render.
 - **Cast & World:** character master portraits, locations, art direction and story bible.
-- **Film:** the finished video, with a download link. You can re-run from any stage or re-render only.
+- **Film:** the finished video, with a download link, plus the score (prompt, player, *New score*). You can re-run from any stage or re-render only.
+- **Music:** AI score (with an optional style hint), upload your own track, or none, plus a volume slider. Redrawing shots keeps the score; only story or storyboard changes re-score.
 
 Options: `--port`, `--host` (default 127.0.0.1), `--projects <dir>`, `--no-open`, or `STORYTELLER_PORT/HOST/PROJECTS` in `.env`.
 
@@ -43,7 +44,9 @@ Options: `--port`, `--host` (default 127.0.0.1), `--projects <dir>`, `--no-open`
 
 ```bash
 storyteller make story.txt                         # → projects/story/renders/film.mp4
-storyteller make story.txt --style "black and white manga with red accents" --music score.mp3 --stepped
+storyteller make story.txt --style "black and white manga with red accents" --music-hint "taiko drums, dark synths" --stepped
+storyteller make story.txt --music my-track.mp3      # your own track instead of the AI score (--no-music for none)
+storyteller run projects/story --from music         # new AI score, re-render
 storyteller shot projects/story 7                  # don't like shot 7? redraw just that one
 storyteller shot projects/story 7 --voice-too      # …and re-narrate it
 storyteller run projects/story --from storyboard   # re-direct from the storyboard onward
@@ -67,7 +70,8 @@ Options: `--landscape`/`--square` (default vertical 1080×1920), `--seconds 60` 
 | panels | Panel artist: stacks the characters' masters (plus the location) into a model sheet and draws the panel from it, so faces stay consistent | `shots/shot_NNN.png` |
 | narrate | The single narrator (Kokoro TTS), one clip per shot | `audio/shot_NNN.wav`, `narration.json` |
 | timeline | Film editor: timing from **real** audio durations | `timeline.json` |
-| render | ffmpeg: camera moves, effects, captions, ducked music | `renders/film.mp4` |
+| music | Music director writes an instrumental score brief from the story's arc → ACE-Step generates it. Or uses your own track, or none | `music.json`, `audio/music.*` |
+| render | ffmpeg: camera moves, effects, captions, music ducked under the narrator (sidechain) | `renders/film.mp4` |
 
 Every stage writes to the project folder and is **skipped if its output exists**, so runs resume after a crash
 and you can hand-edit any JSON (e.g. tweak `storyboard.json`) and re-run from that stage.
@@ -84,6 +88,7 @@ and you can hand-edit any JSON (e.g. tweak `storyboard.json`) and re-run from th
 | `STORYTELLER_IMAGE_MODEL` | `black-forest-labs/FLUX-1-dev` |
 | `STORYTELLER_EDIT_MODEL` | `black-forest-labs/FLUX.1-Kontext-dev` (empty = text-to-image only) |
 | `STORYTELLER_TTS_MODEL` | `hexgrad/Kokoro-82M` |
+| `STORYTELLER_MUSIC_MODEL` | `ACE-Step/acestep-v15-xl-sft` |
 | `STORYTELLER_VOICE` | `auto` (male `am_michael` / female `af_heart`, chosen from the story) |
 
 If a reference-guided edit fails (e.g. the model doesn't support `images/edits`), that panel falls back to

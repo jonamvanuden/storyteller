@@ -16,7 +16,7 @@ describe("parseEnv", () => {
 
 describe("web studio", () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "st-studio-"));
-  const { fetchImpl, calls } = fakeDeepInfra();
+  const { fetchImpl, calls } = fakeDeepInfra({ musicRejectsFullBody: true });
   const studio = createStudio({
     projectsDir: dir,
     port: 0,
@@ -72,6 +72,15 @@ describe("web studio", () => {
     expect(info.files["characters/daniel/master.png"]).toBeTypeOf("number");
     expect(info.timeline.width).toBe(360);
 
+    // AI score: music director brief + ACE-Step (falls back to minimal body after 422)
+    expect(calls.chat).toEqual(["analyst", "art", "storyboard", "music"]);
+    expect(calls.music).toBe(1);
+    expect(calls.musicBodies[0]).toHaveProperty("duration");
+    expect(calls.musicBodies[1]).not.toHaveProperty("duration");
+    expect(calls.musicBodies[1].lyrics).toBe("[instrumental]");
+    expect(info.music).toMatchObject({ mode: "ai", file: "audio/music.wav", mood: "melancholic" });
+    expect(info.files["audio/music.wav"]).toBeTypeOf("number");
+
     const ranged = await fetch(`${base}/files/${id}/renders/film.mp4`, { headers: { range: "bytes=0-99" } });
     expect(ranged.status).toBe(206);
     expect((await ranged.arrayBuffer()).byteLength).toBe(100);
@@ -88,7 +97,34 @@ describe("web studio", () => {
     expect(after.storyboard.shots[2].visual).toBe("Daniel kneels at the gate");
     expect(calls.edit).toBe(before.edit + 1);
     expect(calls.speech).toBe(before.speech + 1);
+    expect(calls.music).toBe(1); // redrawing a shot keeps the score
     expect(after.files["renders/film.mp4"]).toBeTypeOf("number");
+
+    // upload own track → replaces the AI score
+    const { execFileSync } = await import("node:child_process");
+    const track = path.join(dir, "mine.mp3");
+    execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=f=330:d=2", track]);
+    const { readFileSync } = await import("node:fs");
+    const up = await fetch(`${base}/api/projects/${id}/music`, { method: "POST", headers: { "x-filename": "mine.mp3" }, body: readFileSync(track) });
+    expect(up.status).toBe(201);
+    let st = (await api(`/api/projects/${id}`)).data;
+    expect(st.settings).toMatchObject({ musicMode: "file", music: "music/upload.mp3" });
+    expect(st.files["renders/film.mp4"]).toBeUndefined();
+    expect(st.music).toBeNull();
+    await api(`/api/projects/${id}/run`, { method: "POST", body: {} });
+    st = await waitIdle(id);
+    expect(st.job.error).toBeNull();
+    expect(st.music).toMatchObject({ mode: "file", file: "music/upload.mp3" });
+    expect(st.files["renders/film.mp4"]).toBeTypeOf("number");
+    expect(calls.music).toBe(1);
+
+    // switch to no music via settings
+    const set = await api(`/api/projects/${id}/settings`, { method: "PUT", body: { musicMode: "none" } });
+    expect(set.data.musicChanged).toBe(true);
+    st = (await api(`/api/projects/${id}`)).data;
+    expect(st.settings.music).toBeUndefined();
+    expect(st.settings.width).toBe(360); // settings are merged, not replaced
+    expect((await fetch(`${base}/api/projects/${id}/music`, { method: "POST", headers: { "x-filename": "x.exe" }, body: "x" })).status).toBe(400);
   }, 240_000);
 
   it("rejects bad ids and empty scripts", async () => {
