@@ -96,6 +96,24 @@
   .stats { display: flex; gap: 28px; margin: 14px 0; }
   .stats div { font-size: 12px; color: var(--dim); text-transform: uppercase; letter-spacing: .1em; }
   .stats b { display: block; font-size: 22px; color: var(--paper); letter-spacing: 0; }
+
+  .form { max-width: 900px; display: flex; flex-direction: column; gap: 18px; }
+  .sect { background: var(--ink2); border: 1px solid var(--line); padding: 18px 20px 20px; display: flex; flex-direction: column; gap: 16px; }
+  .sect.go { background: transparent; border-style: dashed; }
+  .sect h3 { margin: 0; font-size: 15px; font-weight: 800; letter-spacing: .02em; display: flex; align-items: center; gap: 10px; }
+  .sect h3 span { background: var(--red); color: #fff; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; }
+  .field label { font-size: 13px; text-transform: none; letter-spacing: 0; color: var(--paper); font-weight: 600; margin-bottom: 6px; }
+  .field label i { font-style: normal; color: var(--dim); font-weight: 400; font-size: 12px; margin-left: 4px; }
+  .help { font-size: 12.5px; color: var(--dim); line-height: 1.5; margin-top: 6px; }
+  .help b { color: var(--paper); font-weight: 600; }
+  .toggles { display: flex; flex-direction: column; gap: 12px; }
+  .toggle { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; text-transform: none; letter-spacing: 0; font-size: 13px; color: var(--paper); margin: 0; }
+  .toggle input { margin-top: 3px; width: 16px; height: 16px; accent-color: var(--red); flex: none; }
+  .toggle span { display: flex; flex-direction: column; gap: 3px; }
+  .toggle b { font-weight: 600; }
+  .toggle em { font-style: normal; color: var(--dim); font-size: 12.5px; line-height: 1.5; }
+  input[type=range] { width: 100%; accent-color: var(--red); }
+  .btn.big { padding: 12px 22px; font-size: 15px; }
   .hidden { display: none !important; }
 </style>
 </head>
@@ -164,49 +182,90 @@ function settingsForm(s = {}) {
   const aspect = s.width && s.height ? (s.width > s.height ? "landscape" : s.width === s.height ? "square" : "vertical") : "vertical";
   const q = s.quality || "medium";
   const qp = (k) => state.presets[k] || {};
+  const opt = (v, cur, label) => `<option value="${v}" ${cur === v ? "selected" : ""}>${label}</option>`;
+  const field = (label, control, help, extra = "") => `<div class="field" ${extra}><label>${label}</label>${control}${help ? `<div class="help">${help}</div>` : ""}</div>`;
+  const toggle = (id, on, label, help, extra = "") => `<label class="toggle" ${extra}><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span><b>${label}</b><em>${help}</em></span></label>`;
   return `
-  <div class="grid g4">
-    <div><label>Quality</label><select id="sQuality" onchange="qualityChanged()">
-      ${["low", "medium", "high"].map((k) => `<option value="${k}" ${q === k ? "selected" : ""}>${esc(qp(k).label || k)}</option>`).join("")}</select></div>
-    <div style="grid-column: span 3" id="qualityInfo" class="muted"></div>
-    <div style="grid-column: span 2"><label>Manga look (optional)</label><input type="text" id="sStyle" placeholder="e.g. black and white manga with red accents" value="${esc(s.styleHint)}"></div>
-    <div><label>Narrator voice</label><select id="sVoice">${VOICES.map(([v, n]) => `<option value="${v}" ${(s.voice || "auto") === v ? "selected" : ""}>${n}</option>`).join("")}</select></div>
-    <div><label>Format</label><select id="sAspect">
-      <option value="vertical" ${aspect === "vertical" ? "selected" : ""}>Vertical 1080×1920</option>
-      <option value="landscape" ${aspect === "landscape" ? "selected" : ""}>Landscape 1920×1080</option>
-      <option value="square" ${aspect === "square" ? "selected" : ""}>Square 1080×1080</option></select></div>
-    <div><label>Pacing</label><select id="sPacing">
-      <option value="slow" ${s.pacing === "slow" ? "selected" : ""}>Slow: ~7 s per shot</option>
-      <option value="normal" ${(s.pacing || "normal") === "normal" ? "selected" : ""}>Normal: ~4.5 s per shot</option>
-      <option value="fast" ${s.pacing === "fast" ? "selected" : ""}>Fast: ~2.8 s per shot</option></select></div>
-    <div><label>Max shots (optional)</label><input type="number" id="sMaxShots" min="3" max="120" placeholder="auto" value="${esc(s.maxShots ?? "")}"></div>
-    <div><label class="check"><input type="checkbox" id="sRewrite" ${s.retentionRewrite ? "checked" : ""}> Rewrite script as hook / open loops</label></div>
-    <div><label>Target length (s)</label><input type="number" id="sSeconds" min="10" max="900" placeholder="auto" value="${esc(s.targetSeconds ?? "")}"></div>
-    <div><label>Narration speed</label><input type="number" id="sSpeed" step="0.05" min="0.5" max="2" value="${esc(s.speechSpeed ?? 1)}"></div>
-    <div><label>Renderer</label><select id="sEngine">
-      <option value="remotion" ${(s.engine || "remotion") === "remotion" ? "selected" : ""}>Remotion: dynamic manga FX</option>
-      <option value="ffmpeg" ${s.engine === "ffmpeg" ? "selected" : ""}>ffmpeg: fast and simple</option></select></div>
-    <div><label class="check"><input type="checkbox" id="sTitle" ${s.titleCard === false ? "" : "checked"}> Title stamp</label></div>
-    <div><label class="check"><input type="checkbox" id="sQa" ${s.qa === false || (s.qa === undefined && q === "low") ? "" : "checked"} onchange="this.dataset.touched=1"> AI art check + redraw</label></div>
-    <div><label class="check"><input type="checkbox" id="sStepped" ${s.motion === "stepped" ? "checked" : ""}> Stepped motion (ffmpeg)</label></div>
-    <div><label class="check"><input type="checkbox" id="sCaptions" ${s.captions === false ? "" : "checked"}> Burn captions</label></div>
-    <div><label>Background music</label><select id="sMusic" onchange="musicModeChanged()">
-      <option value="ai" ${(s.musicMode || "ai") === "ai" ? "selected" : ""}>AI score (generated)</option>
-      <option value="file" ${s.musicMode === "file" ? "selected" : ""}>My own track</option>
-      <option value="none" ${s.musicMode === "none" ? "selected" : ""}>No music</option></select></div>
-    <div style="grid-column: span 2" id="musicHintBox"><label>Score style (optional)</label><input type="text" id="sMusicHint" placeholder="e.g. melancholic piano and rain ambience, or taiko drums and dark synths" value="${esc(s.musicHint)}"></div>
-    <div style="grid-column: span 2" id="musicFileBox"><label>Track (mp3, wav, m4a, ogg, flac)</label>
-      <input type="file" id="sMusicFile" accept=".mp3,.wav,.m4a,.ogg,.flac,.aac,audio/*">
-      ${s.music ? `<div class="muted" style="font-size:12px;margin-top:4px">current: ${esc(s.music.split("/").pop())}</div>` : ""}</div>
-    <div><label>Music volume <span id="volVal">${Math.round((s.musicVolume ?? 0.35) * 100)}%</span></label>
-      <input type="range" id="sMusicVol" min="0" max="1" step="0.05" value="${esc(s.musicVolume ?? 0.35)}" oninput="$('#volVal').textContent=Math.round(this.value*100)+'%'" style="width:100%"></div>
-  </div>`;
+  <section class="sect">
+    <h3><span>1</span> Story</h3>
+    ${toggle("sRewrite", s.retentionRewrite, "Rewrite my script for retention",
+      "The AI rewrites your script into addictive short-form format: a hook in the first line, questions that open and close, and a cliffhanger at the end. Your original is kept and can be restored. Leave off if your script is already written that way.")}
+  </section>
+
+  <section class="sect">
+    <h3><span>2</span> Look &amp; quality</h3>
+    <div class="grid g2">
+      ${field("Quality", `<select id="sQuality" onchange="qualityChanged()">${["low", "medium", "high"].map((k) => opt(k, q, esc(qp(k).label || k))).join("")}</select>`,
+        `<span id="qualityInfo">Decides which AI models draw and direct the film. Higher = better and more consistent art, but costs more.</span>`)}
+      ${field("Format", `<select id="sAspect">${opt("vertical", aspect, "Vertical 1080×1920: Shorts, TikTok, Reels")}${opt("landscape", aspect, "Landscape 1920×1080: YouTube")}${opt("square", aspect, "Square 1080×1080: Instagram feed")}</select>`,
+        "Shape of the video. Pick vertical for Shorts and TikTok.")}
+    </div>
+    ${field("Manga look <i>optional</i>", `<input type="text" id="sStyle" placeholder="e.g. black and white manga with red accents" value="${esc(s.styleHint)}">`,
+      "Describe the art style you want. Leave empty and the AI art director picks a manga look that fits your story.")}
+  </section>
+
+  <section class="sect">
+    <h3><span>3</span> Pacing &amp; motion</h3>
+    <div class="grid g3">
+      ${field("Pacing", `<select id="sPacing">${opt("slow", s.pacing || "normal", "Slow: about 7 s per shot")}${opt("normal", s.pacing || "normal", "Normal: about 4.5 s per shot")}${opt("fast", s.pacing || "normal", "Fast: about 2.8 s per shot")}</select>`,
+        "How often the picture changes. Fast = more cuts and more images (higher cost); slow = calmer, fewer images.")}
+      ${field("Max shots <i>optional</i>", `<input type="number" id="sMaxShots" min="3" max="120" placeholder="no limit" value="${esc(s.maxShots ?? "")}">`,
+        "Hard limit on the number of images. Short lines get merged if the director goes over it.")}
+      ${field("Target length <i>optional</i>", `<input type="number" id="sSeconds" min="10" max="900" placeholder="auto (seconds)" value="${esc(s.targetSeconds ?? "")}">`,
+        "Rough length in seconds the director aims for. The real length follows the narration.")}
+    </div>
+    <div class="grid g2">
+      ${field("Renderer", `<select id="sEngine" onchange="engineChanged()">${opt("remotion", s.engine || "remotion", "Remotion: dynamic manga effects (recommended)")}${opt("ffmpeg", s.engine || "remotion", "ffmpeg: fast and simple")}</select>`,
+        "Remotion adds speed lines, rain, glitches, flashes, slash transitions and animated text boxes. ffmpeg only does simple zooms and pans but renders faster.")}
+      <div class="toggles">
+        ${toggle("sTitle", s.titleCard !== false, "Title stamp", "Shows the film's title big at the start.")}
+        ${toggle("sCaptions", s.captions !== false, "Narration captions", "The narrator's words appear on screen in manga text boxes, word by word.")}
+        ${toggle("sStepped", s.motion === "stepped", "Stepped motion", "Camera moves in small jumps like limited TV anime instead of gliding smoothly. ffmpeg only.", `id="steppedBox"`)}
+      </div>
+    </div>
+  </section>
+
+  <section class="sect">
+    <h3><span>4</span> Narrator</h3>
+    <div class="grid g2">
+      ${field("Voice", `<select id="sVoice">${VOICES.map(([v, n]) => opt(v, s.voice || "auto", n)).join("")}</select>`,
+        "One narrator reads the whole film. Auto picks a male or female voice that fits the story.")}
+      ${field("Speed", `<input type="number" id="sSpeed" step="0.05" min="0.5" max="2" value="${esc(s.speechSpeed ?? 1)}">`,
+        "1 = normal. 1.1–1.2 feels more urgent and is common for Shorts.")}
+    </div>
+  </section>
+
+  <section class="sect">
+    <h3><span>5</span> Music</h3>
+    <div class="grid g2">
+      ${field("Background music", `<select id="sMusic" onchange="musicModeChanged()">${opt("ai", s.musicMode || "ai", "AI score: composed for this film")}${opt("file", s.musicMode || "ai", "My own track")}${opt("none", s.musicMode || "ai", "No music")}</select>`,
+        "The music automatically gets quieter while the narrator speaks.")}
+      ${field(`Volume <span id="volVal">${Math.round((s.musicVolume ?? 0.35) * 100)}%</span>`,
+        `<input type="range" id="sMusicVol" min="0" max="1" step="0.05" value="${esc(s.musicVolume ?? 0.35)}" oninput="$('#volVal').textContent=Math.round(this.value*100)+'%'">`,
+        "How loud the music is between narration lines.")}
+    </div>
+    ${field("Score style <i>optional</i>", `<input type="text" id="sMusicHint" placeholder="e.g. melancholic piano and rain, or taiko drums and dark synths" value="${esc(s.musicHint)}">`,
+      "Steer the AI composer. Leave empty and it scores the film from the story's mood.", `id="musicHintBox"`)}
+    ${field("Your track", `<input type="file" id="sMusicFile" accept=".mp3,.wav,.m4a,.ogg,.flac,.aac,audio/*">${s.music ? `<div class="help">Current: ${esc(s.music.split("/").pop())}</div>` : ""}`,
+      "mp3, wav, m4a, ogg or flac. It loops if it's shorter than the film. Only use music you have the rights to.", `id="musicFileBox"`)}
+  </section>
+
+  <section class="sect">
+    <h3><span>6</span> Quality control</h3>
+    ${toggle("sQa", !(s.qa === false || (s.qa === undefined && q === "low")), "AI art check + automatic redraw",
+      "A vision AI checks every image. If one is in the wrong style, shows several panels, or draws a character wrong, it fixes the prompt and redraws. Costs a little more but catches off images like the odd old man.",
+      `onchange="document.getElementById('sQa').dataset.touched=1"`)}
+  </section>`;
+}
+function engineChanged() {
+  $("#steppedBox")?.classList.toggle("hidden", $("#sEngine")?.value !== "ffmpeg");
 }
 function qualityChanged() {
   const k = $("#sQuality")?.value, p = state.presets[k];
   const box = $("#qualityInfo"); if (!box || !p) return;
   const short = (m) => (m || "").split("/").pop();
-  box.innerHTML = `<label>&nbsp;</label><div style="font-size:12px;line-height:1.5">${esc(p.estimate)} · images ${esc(short(p.image))} · characters ${esc(short(p.edit))} · director ${esc(short(p.llm))} · art check ${p.qa ? esc(short(p.qa)) : "off"}</div>`;
+  const what = { low: "Quick, cheap drafts to test a script. Art is rougher and less consistent.", medium: "Good art and consistent characters for most films.", high: "The strongest image model and the strictest art check, for finished episodes." }[k] || "";
+  box.innerHTML = `${what} <b>${esc(p.estimate)}</b><br><span style="opacity:.75">Images ${esc(short(p.image))} · characters ${esc(short(p.edit))} · director ${esc(short(p.llm))} · art check ${p.qa ? esc(short(p.qa)) : "off"}</span>`;
   const qa = $("#sQa"); if (qa && !qa.dataset.touched) qa.checked = !!p.qa;
 }
 function musicModeChanged() {
@@ -249,17 +308,29 @@ function showNew() {
   closeStream(); state.current = null; state.info = null; loadProjects();
   $("#main").innerHTML = `
     <h1>New film</h1>
-    <p class="logline">Paste a script. The studio analyses the story, invents the characters, picks a manga look, storyboards it like a director, draws every panel and has one narrator tell it.</p>
-    <div class="grid" style="max-width:980px">
-      <div><label>Working title (optional)</label><input type="text" id="nName" placeholder="the-last-employee"></div>
-      <div><label>Script</label><textarea class="script" id="nScript" placeholder="In 2035, humanity no longer needed to work. At least, that was the promise…"></textarea></div>
+    <p class="logline">Paste a script and the AI makes a narrated manga film from it: it reads the story, invents the characters, picks a look, storyboards every shot like a director, draws the panels, records one narrator and adds music. All settings below have good defaults, so you can just paste and go.</p>
+    <div class="form">
+      <section class="sect">
+        <h3><span>★</span> Script</h3>
+        <div class="field"><label>Working title <i>optional</i></label><input type="text" id="nName" placeholder="the-last-employee">
+          <div class="help">Only used as the folder name. The AI gives the film its real title.</div></div>
+        <div class="field"><label>Script</label><textarea class="script" id="nScript" placeholder="In 2035, humanity no longer needed to work. At least, that was the promise…"></textarea>
+          <div class="help">The text the narrator reads, word for word. About 150 words ≈ 1 minute of film.<span id="wordCount"></span></div></div>
+      </section>
       ${settingsForm()}
-      <div class="row" style="margin-top:6px">
-        <button class="btn primary" onclick="createFilm(true)">Create &amp; direct ▶</button>
-        <button class="btn" onclick="createFilm(false)">Create only</button>
-      </div>
+      <section class="sect go">
+        <div class="row">
+          <button class="btn primary big" onclick="createFilm(true)">Create &amp; direct ▶</button>
+          <button class="btn big" onclick="createFilm(false)">Create only</button>
+        </div>
+        <div class="help"><b>Create &amp; direct</b> makes the whole film in one go. <b>Create only</b> saves it without spending anything, so you can check settings or run it step by step, e.g. stop after the storyboard, edit shots, then click Resume.</div>
+      </section>
     </div>`;
-  musicModeChanged(); qualityChanged();
+  $("#nScript").addEventListener("input", () => {
+    const w = $("#nScript").value.split(/\s+/).filter(Boolean).length;
+    $("#wordCount").textContent = w ? ` Your script: ${w} words ≈ ${Math.max(1, Math.round(w / 2.6))} s.` : "";
+  });
+  musicModeChanged(); qualityChanged(); engineChanged();
 }
 async function createFilm(start) {
   try {
@@ -401,10 +472,10 @@ function tabSettings() {
     <div><label>Script${info.originalScript ? " (rewritten for retention)" : ""}</label><textarea class="script" id="eScript">${esc(info.script)}</textarea></div>
     ${info.originalScript ? `<details><summary class="muted" style="cursor:pointer">Show original script</summary><pre class="log" style="white-space:pre-wrap;font-family:Georgia,serif;font-size:14px">${esc(info.originalScript)}</pre></details>` : ""}
     <div class="row"><button class="btn" onclick="saveScript()">Save script</button><span class="muted" style="font-size:12px">After changing the script, re-run from <b>analyze</b>.</span></div>
-    <h2>Settings</h2>${settingsForm(info.settings || {})}
+    <h2>Settings</h2><div class="form">${settingsForm(info.settings || {})}</div>
     <div class="row"><button class="btn" onclick="saveSettings()">Save settings</button><span class="muted" style="font-size:12px">Look → re-run from style · voice/speed → from narrate · quality/rewrite → re-run from analyze · pacing → from storyboard · format/renderer/captions/volume → re-render · camera &amp; FX → re-run from timeline · music choice → Resume.</span></div>
   </div>`;
-  musicModeChanged(); qualityChanged();
+  musicModeChanged(); qualityChanged(); engineChanged();
 }
 function tabLog() { $("#tab").innerHTML = `<pre class="log" id="log"></pre>`; renderLog(); const p = $("#log"); p.scrollTop = p.scrollHeight; }
 
