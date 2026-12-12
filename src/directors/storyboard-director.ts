@@ -1,9 +1,10 @@
 import type { DeepInfra } from "../providers/deepinfra.js";
 import { CAMERA_PRESETS, EFFECTS, LOOP_ROLES, SHOT_TYPES, TRANSITIONS, StoryboardSchema, type StoryBible, type Storyboard, type Style } from "../types.js";
 import { normalizeText } from "../util.js";
+import { getArtStyle } from "../styles.js";
 import { enforceBudget, shotBudget, type Pacing } from "./pacing.js";
 
-const SYSTEM = `You are the director of a narrated manga film. You do not just cut the script every few seconds:
+const BASE_SYSTEM = `You are the director of a narrated MEDIUM. You do not just cut the script every few seconds:
 you decide what the audience should SEE and FEEL at each moment, like a film director storyboarding.
 
 Hard rules:
@@ -29,7 +30,7 @@ RETENTION — OPEN/CLOSE LOOPS (this is addictive short-form drama; the viewer m
 - Never make a shot that only illustrates the sentence literally; every panel must add tension, a clue or a reveal.
 - Show things the script implies but does not state: establishing shots, symbolic inserts, flashbacks, reaction close-ups.
 - Vary shot types and cameras. Use stillness and silence on purpose.
-- "visual" is a concrete drawing instruction for one manga panel (who, doing what, where, composition, expression, lighting). Never put text, captions or speech bubbles in the panel.
+- "visual" is a concrete drawing instruction for one panel (who, doing what, where, composition, expression, lighting). Never put text, captions or speech bubbles in the panel.
 - "characters" only lists ids from the cast that are VISIBLY drawn in that panel. "location" is a location id or omitted.
 - This is a MOVING film, not a slideshow. Every narrated shot gets camera movement.
   "static" is allowed for at most one silent hold in the whole film. Never use the same camera on two shots in a row.
@@ -38,7 +39,7 @@ RETENTION — OPEN/CLOSE LOOPS (this is addictive short-form drama; the viewer m
   slowPushIn = emotion/realisation, slowPullOut = isolation/reveal of scale, pans = reveal environments,
   impactZoom/crashZoom/shake = shocks and twists, dutchTilt = unease/wrongness, drift = calm breathing hold.
 - effects (0-3 per shot, use them!): ${EFFECTS.join(" | ")}
-  speedLines = sudden focus/shock on a face, actionLines = motion, halftone = manga texture, rain/dust = atmosphere
+  speedLines = sudden focus/shock on a face, actionLines = motion, halftone = print texture, rain/dust = atmosphere
   (if the story has rain, put rain on every outdoor shot), glitch = digital/supernatural wrongness, flash = impact,
   flashback = memories.
 - transition INTO this shot: ${TRANSITIONS.join(" | ")}
@@ -67,6 +68,7 @@ export async function storyboard(
   optsOrSeconds: StoryboardOptions | number | null = {},
   log: (m: string) => void = () => {},
 ): Promise<Storyboard> {
+  const SYSTEM = BASE_SYSTEM.replace("MEDIUM", getArtStyle(style.artStyle).medium);
   const opts: StoryboardOptions = typeof optsOrSeconds === "object" && optsOrSeconds ? optsOrSeconds : { targetSeconds: optsOrSeconds as number | null };
   const targetSeconds = opts.targetSeconds ?? null;
   const budget = shotBudget(script, opts.pacing ?? "normal", opts.maxShots ?? null, opts.speechSpeed ?? 1);
@@ -84,7 +86,7 @@ export async function storyboard(
 
   let lastErr: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const board = await di.chatJSON(SYSTEM, user, StoryboardSchema, { temperature: 0.8 });
+    const board = await di.chatJSON(SYSTEM, user, StoryboardSchema, { temperature: 0.8, label: "storyboard" });
     try {
       const clean = sanitize(board, script, bible, log);
       return { shots: enforceBudget(clean.shots, budget, log) };

@@ -2,6 +2,7 @@ import { promises as fs } from "node:fs";
 import { z } from "zod";
 import { thumbnailJpeg } from "../engine/ffmpeg.js";
 import { colorClause } from "../prompts.js";
+import { getArtStyle } from "../styles.js";
 import type { PanelMode } from "../prompts.js";
 import type { Shot } from "../types.js";
 import { drawPanelWith, shotCast, styleAnchor, type PanelContext } from "./panel-artist.js";
@@ -46,7 +47,7 @@ export interface QAReport {
   attempts: Attempt[];
 }
 
-const SYSTEM = `You are the continuity supervisor of a manga film. You compare a CANDIDATE panel with the film's
+const SYSTEM = `You are the continuity supervisor of an illustrated film. You compare a CANDIDATE panel with the film's
 REFERENCE images (approved art style and character designs) and decide if it can go into the film.
 
 Check, strictly:
@@ -77,13 +78,13 @@ export async function reviewPanel(ctx: PanelContext, shot: Shot, file: string): 
 
   const parts: Parameters<typeof di.visionJSON>[1] = [
     `SHOT ${shot.id} (${shot.shotType}). Description: ${shot.visual}`,
-    `Film style: ${style.name}; ${colorClause(style)}; ${style.lineWork}; ${style.shading}.`,
+    `Film style: ${style.name}; ${colorClause(style)}; ${style.lineWork}; ${style.shading}. REQUIRED ART STYLE: ${getArtStyle(style.artStyle).qaRule}`,
     `Characters that should appear: ${chars.map((c) => c.prompt).join(" | ") || "none named"}`,
   ];
   for (const r of refs) parts.push({ label: r.label, image: await thumbnailJpeg(project.p(r.file), 512) });
   parts.push({ label: "CANDIDATE panel to judge:", image: await thumbnailJpeg(file, 768) });
 
-  const raw = await di.visionJSON(SYSTEM, parts, ReviewSchema, { model: cfg.qaModel });
+  const raw = await di.visionJSON(SYSTEM, parts, ReviewSchema, { model: cfg.qaModel, label: `art check ${shot.id}` });
   const issues = raw.issues.map((i) => i.trim().toLowerCase().replace(/[\s-]+/g, "_"));
   const hard = issues.filter((i): i is IssueCode => (HARD as string[]).includes(i));
   return { ...raw, issues, hard, pass: raw.score >= cfg.qaThreshold && hard.length === 0 };
@@ -124,6 +125,7 @@ export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot): Promis
     const r = a.review;
     if (r.pass) {
       if (n > 0) log(`  ✓ ${shot.id}: fixed on attempt ${n + 1} (score ${r.score})`);
+      else log(`  ✓ ${shot.id}: art check passed (${r.score}/10)${r.issues.length ? ` · minor: ${r.issues.join(", ")}` : ""}`);
       break;
     }
     if (n === cfg.qaRetries) {
@@ -133,6 +135,8 @@ export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot): Promis
     mode = nextMode(drawn.mode, r.issues, chars.length > 0);
     fix = [r.fix, r.issues.includes("multi_panel") ? "Exactly ONE image, no panels, no borders, no page layout." : ""].filter(Boolean).join(" ");
     log(`  ↻ ${shot.id}: ${r.issues.join(", ") || "low score"} (score ${r.score}) → redrawing (${mode})`);
+    if (r.notes) log(`     reviewer: ${r.notes.slice(0, 140)}`);
+    if (fix) log(`     fix added to prompt: ${fix.slice(0, 140)}`);
   }
 
   const best = attempts.reduce((b, a) => (score(a) > score(b) ? a : b), attempts[0]!);

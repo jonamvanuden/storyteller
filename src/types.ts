@@ -53,6 +53,8 @@ export const StyleSchema = z.object({
   promptPrefix: z.string(),
   /** Things to avoid, appended as "Avoid: ..." */
   avoid: z.string().default("photorealism, 3d render, text, speech bubbles, watermark, signature"),
+  /** Art style id (see styles.ts). */
+  artStyle: z.string().optional(),
 });
 export type Style = z.infer<typeof StyleSchema>;
 
@@ -185,6 +187,8 @@ export interface Timeline {
   shots: TimelineShot[];
   music: string | null;
   title?: string;
+  /** Art style id: drives caption look, texture and motion in the renderer. */
+  artStyle?: string;
   /** Visual mode for the renderer's overlays. */
   colorMode?: "monochrome" | "monochrome+accent" | "color";
   accentColor?: string;

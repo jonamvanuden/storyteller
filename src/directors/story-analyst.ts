@@ -1,7 +1,7 @@
 import type { DeepInfra } from "../providers/deepinfra.js";
 import { StoryBibleSchema, type StoryBible } from "../types.js";
 
-const SYSTEM = `You are the story analyst of a manga film studio. You read a narrated script and produce the story bible:
+const SYSTEM = `You are the story analyst of an illustrated film studio. You read a narrated script and produce the story bible:
 the single source of truth for art direction, casting, world building and storyboarding.
 
 Rules:
@@ -22,5 +22,5 @@ JSON shape:
  "emotionalArc":string[]}`;
 
 export async function analyzeStory(di: DeepInfra, script: string): Promise<StoryBible> {
-  return di.chatJSON(SYSTEM, `SCRIPT:\n"""\n${script}\n"""`, StoryBibleSchema, { temperature: 0.6 });
+  return di.chatJSON(SYSTEM, `SCRIPT:\n"""\n${script}\n"""`, StoryBibleSchema, { temperature: 0.6, label: "story analysis" });
 }

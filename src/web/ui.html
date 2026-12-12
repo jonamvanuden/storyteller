@@ -135,7 +135,7 @@
 const STAGES = ["analyze","style","cast","world","storyboard","panels","narrate","timeline","music","render"];
 const LOOP_ICON = { hook: "🪝 HOOK", open: "❓ OPEN", closeOpen: "↻ CLOSE + OPEN", close: "✔ CLOSE", cliffhanger: "⏸ CLIFFHANGER", beat: "" };
 const VOICES = [["auto","Auto (from story)"],["am_michael","Michael — US male"],["am_adam","Adam — US male"],["bm_george","George — UK male"],["af_heart","Heart — US female"],["af_bella","Bella — US female"],["bf_emma","Emma — UK female"]];
-let state = { current: null, info: null, tab: "storyboard", es: null, logs: [], poll: null, presets: {} };
+let state = { current: null, info: null, tab: "storyboard", es: null, logs: [], poll: null, presets: {}, artStyles: [] };
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -163,6 +163,7 @@ async function health() {
   try {
     const h = await api("/api/health");
     state.presets = h.quality || {};
+    state.artStyles = h.artStyles || [];
     $("#keyDot").className = "dot " + (h.key ? "ok" : "bad");
     $("#keyText").textContent = h.key ? "DeepInfra key loaded" : "No DEEPINFRA_API_KEY in .env";
   } catch { $("#keyText").textContent = "server offline"; }
@@ -194,14 +195,16 @@ function settingsForm(s = {}) {
 
   <section class="sect">
     <h3><span>2</span> Look &amp; quality</h3>
+    ${field("Art style", `<select id="sArt" onchange="artChanged()">${(state.artStyles.length ? state.artStyles : [{ id: "manga", label: "Manga" }]).map((a) => opt(a.id, s.artStyle || "manga", esc(a.label))).join("")}</select>`,
+      `<span id="artInfo"></span>`)}
     <div class="grid g2">
       ${field("Quality", `<select id="sQuality" onchange="qualityChanged()">${["low", "medium", "high"].map((k) => opt(k, q, esc(qp(k).label || k))).join("")}</select>`,
         `<span id="qualityInfo">Decides which AI models draw and direct the film. Higher = better and more consistent art, but costs more.</span>`)}
       ${field("Format", `<select id="sAspect">${opt("vertical", aspect, "Vertical 1080×1920: Shorts, TikTok, Reels")}${opt("landscape", aspect, "Landscape 1920×1080: YouTube")}${opt("square", aspect, "Square 1080×1080: Instagram feed")}</select>`,
         "Shape of the video. Pick vertical for Shorts and TikTok.")}
     </div>
-    ${field("Manga look <i>optional</i>", `<input type="text" id="sStyle" placeholder="e.g. black and white manga with red accents" value="${esc(s.styleHint)}">`,
-      "Describe the art style you want. Leave empty and the AI art director picks a manga look that fits your story.")}
+    ${field(`Style details <i id="styleOpt">optional</i>`, `<input type="text" id="sStyle" placeholder="e.g. black and white with red accents" value="${esc(s.styleHint)}">`,
+      `<span id="styleHelp">Fine-tune the chosen style (colours, mood, era). Leave empty and the AI art director decides within the style.</span>`)}
   </section>
 
   <section class="sect">
@@ -257,6 +260,17 @@ function settingsForm(s = {}) {
       `onchange="document.getElementById('sQa').dataset.touched=1"`)}
   </section>`;
 }
+function artChanged() {
+  const id = $("#sArt")?.value, a = state.artStyles.find((x) => x.id === id);
+  if ($("#artInfo")) $("#artInfo").textContent = a ? a.description : "";
+  const custom = id === "custom";
+  if ($("#styleOpt")) $("#styleOpt").textContent = custom ? "required for Custom" : "optional";
+  if ($("#styleHelp")) $("#styleHelp").textContent = custom
+    ? "Describe your style, e.g. 'claymation with soft studio lighting', 'ukiyo-e woodblock print', '90s Saturday-morning cartoon'."
+    : "Fine-tune the chosen style (colours, mood, era). Leave empty and the AI art director decides within the style.";
+  const ph = { manga: "e.g. black and white with red accents, gritty", stick: "e.g. one red accent colour for the hero", comic: "e.g. 1960s pulp colours", anime: "e.g. soft pastel evening light", storybook: "e.g. autumn colours, cosy", noir: "e.g. red accent for blood and neon", pixel: "e.g. cyberpunk neon palette", custom: "e.g. claymation, ukiyo-e, 90s cartoon…" };
+  if ($("#sStyle")) $("#sStyle").placeholder = ph[id] || "";
+}
 function engineChanged() {
   $("#steppedBox")?.classList.toggle("hidden", $("#sEngine")?.value !== "ffmpeg");
 }
@@ -285,6 +299,7 @@ function readSettings() {
   const dims = { vertical: [1080, 1920], landscape: [1920, 1080], square: [1080, 1080] }[$("#sAspect").value];
   return {
     styleHint: $("#sStyle").value.trim(),
+    artStyle: $("#sArt").value,
     voice: $("#sVoice").value,
     width: dims[0], height: dims[1],
     targetSeconds: $("#sSeconds").value ? Number($("#sSeconds").value) : "",
@@ -308,7 +323,7 @@ function showNew() {
   closeStream(); state.current = null; state.info = null; loadProjects();
   $("#main").innerHTML = `
     <h1>New film</h1>
-    <p class="logline">Paste a script and the AI makes a narrated manga film from it: it reads the story, invents the characters, picks a look, storyboards every shot like a director, draws the panels, records one narrator and adds music. All settings below have good defaults, so you can just paste and go.</p>
+    <p class="logline">Paste a script and the AI makes a narrated illustrated film from it (manga, stick figures, anime and more): it reads the story, invents the characters, picks a look, storyboards every shot like a director, draws the panels, records one narrator and adds music. All settings below have good defaults, so you can just paste and go.</p>
     <div class="form">
       <section class="sect">
         <h3><span>★</span> Script</h3>
@@ -330,10 +345,11 @@ function showNew() {
     const w = $("#nScript").value.split(/\s+/).filter(Boolean).length;
     $("#wordCount").textContent = w ? ` Your script: ${w} words ≈ ${Math.max(1, Math.round(w / 2.6))} s.` : "";
   });
-  musicModeChanged(); qualityChanged(); engineChanged();
+  musicModeChanged(); qualityChanged(); engineChanged(); artChanged();
 }
 async function createFilm(start) {
   try {
+    if ($("#sArt").value === "custom" && !$("#sStyle").value.trim()) throw new Error("Custom art style: describe your style in 'Style details'.");
     const { id } = await api("/api/projects", { method: "POST", body: { name: $("#nName").value, script: $("#nScript").value, settings: readSettings(), start: false } });
     await uploadMusic(id);
     if (start) await api(`/api/projects/${id}/run`, { method: "POST", body: {} });
@@ -473,9 +489,9 @@ function tabSettings() {
     ${info.originalScript ? `<details><summary class="muted" style="cursor:pointer">Show original script</summary><pre class="log" style="white-space:pre-wrap;font-family:Georgia,serif;font-size:14px">${esc(info.originalScript)}</pre></details>` : ""}
     <div class="row"><button class="btn" onclick="saveScript()">Save script</button><span class="muted" style="font-size:12px">After changing the script, re-run from <b>analyze</b>.</span></div>
     <h2>Settings</h2><div class="form">${settingsForm(info.settings || {})}</div>
-    <div class="row"><button class="btn" onclick="saveSettings()">Save settings</button><span class="muted" style="font-size:12px">Look → re-run from style · voice/speed → from narrate · quality/rewrite → re-run from analyze · pacing → from storyboard · format/renderer/captions/volume → re-render · camera &amp; FX → re-run from timeline · music choice → Resume.</span></div>
+    <div class="row"><button class="btn" onclick="saveSettings()">Save settings</button><span class="muted" style="font-size:12px">Look → re-run from style · voice/speed → from narrate · art style → re-run from style · quality/rewrite → re-run from analyze · pacing → from storyboard · format/renderer/captions/volume → re-render · camera &amp; FX → re-run from timeline · music choice → Resume.</span></div>
   </div>`;
-  musicModeChanged(); qualityChanged(); engineChanged();
+  musicModeChanged(); qualityChanged(); engineChanged(); artChanged();
 }
 function tabLog() { $("#tab").innerHTML = `<pre class="log" id="log"></pre>`; renderLog(); const p = $("#log"); p.scrollTop = p.scrollHeight; }
 

@@ -10,7 +10,7 @@ export const ScoreBriefSchema = z.object({
 });
 export type ScoreBrief = z.infer<typeof ScoreBriefSchema>;
 
-const SYSTEM = `You are the music director of a narrated manga film. You write the brief for ONE instrumental
+const SYSTEM = `You are the music director of a narrated illustrated film. You write the brief for ONE instrumental
 background score that plays under a single narrator for the whole film.
 
 Rules:
@@ -43,7 +43,7 @@ export async function scoreFilm(
   ]
     .filter(Boolean)
     .join("\n");
-  const brief = await di.chatJSON(SYSTEM, user, ScoreBriefSchema, { temperature: 0.8 });
+  const brief = await di.chatJSON(SYSTEM, user, ScoreBriefSchema, { temperature: 0.8, label: "score brief" });
   if (!/instrumental/i.test(brief.prompt)) brief.prompt += ", instrumental, no vocals";
   return brief;
 }

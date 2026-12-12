@@ -20,6 +20,6 @@ JSON shape: {"script":string}`;
 const Schema = z.object({ script: z.string().min(20) });
 
 export async function rewriteForRetention(di: DeepInfra, script: string): Promise<string> {
-  const { script: out } = await di.chatJSON(SYSTEM, `ORIGINAL SCRIPT:\n"""\n${script}\n"""`, Schema, { temperature: 0.8 });
+  const { script: out } = await di.chatJSON(SYSTEM, `ORIGINAL SCRIPT:\n"""\n${script}\n"""`, Schema, { temperature: 0.8, label: "script rewrite" });
   return out.trim();
 }

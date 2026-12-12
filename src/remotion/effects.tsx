@@ -127,3 +127,17 @@ export const Flash: React.FC<{ at: number; color?: string; length?: number }> = 
   const o = frame < at ? 0 : interpolate(frame - at, [0, length], [0.95, 0], { extrapolateRight: "clamp" });
   return o > 0 ? <AbsoluteFill style={{ background: color, opacity: o }} /> : null;
 };
+
+/** Static paper texture (fibres + slight tone), multiplied over the image. */
+export const Paper: React.FC<{ warm?: boolean }> = ({ warm }) => (
+  <>
+    <svg style={{ ...full, mixBlendMode: "multiply", opacity: warm ? 0.22 : 0.12 }} preserveAspectRatio="none">
+      <filter id="paper">
+        <feTurbulence type="fractalNoise" baseFrequency="0.6" numOctaves="3" seed={3} />
+        <feColorMatrix type="saturate" values="0" />
+      </filter>
+      <rect width="100%" height="100%" filter="url(#paper)" />
+    </svg>
+    {warm && <AbsoluteFill style={{ background: "radial-gradient(ellipse at center, rgba(255,244,220,0) 55%, rgba(170,120,60,0.28) 100%)", mixBlendMode: "multiply" }} />}
+  </>
+);

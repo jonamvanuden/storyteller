@@ -85,6 +85,25 @@ and you can hand-edit any JSON (e.g. tweak `storyboard.json`) and re-run from th
 **Transitions:** `cut` (with punch-in), `flash`, `slash`, `whip`, `zoom`, `wipe`, `fade`.
 Camera and FX changes are free to re-apply: `storyteller run <project> --from timeline` (no API calls except a missing music step).
 
+## Art styles
+
+`--art-style` (studio: **Art style**) picks the look. Each style changes the art direction, every image prompt, what the art check accepts, the texture the editor adds, and the caption and title look in the render:
+
+| Style | Look | Texture and captions |
+|---|---|---|
+| `manga` (default) | ink lines, screentones, B/W or one accent colour | halftone, grain, manga boxes |
+| `stick` | stick figures, thick black lines on white | paper texture, hand-drawn "line boil", clean boxes |
+| `comic` | Western comic, bold outlines, flat colours | halftone dots, yellow all-caps narration boxes |
+| `anime` | full-colour cel-shaded TV anime | subtle grain, soft dark rounded captions |
+| `storybook` | watercolour children's book | warm paper, serif italic captions |
+| `noir` | stark B/W graphic novel, heavy shadows | heavy grain, typewriter captions |
+| `pixel` | 16-bit pixel art | crisp pixels, stepped camera, pixel-font boxes |
+| `custom` | your description in `--style "…"` | neutral |
+
+## Logging
+
+Every run prints a header (style, quality, models), then for each step what it's doing, every AI call (model, size or tokens, seconds, and any cost DeepInfra reports), step summaries (cast, the full storyboard with loop roles, the timeline with camera, transitions and effects per shot), art-check verdicts and redraw reasons, step timings, and a final 📊 summary of calls and time.
+
 ## Retention format
 
 - **Loop roles on every shot** (hook, open, close + open, close, cliffhanger) drive both the drawing (what's hidden, what's revealed) and the editing: hooks crash-zoom in, reveals pull back, big payoffs flash-cut, and the cliffhanger creeps in and holds.

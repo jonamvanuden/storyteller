@@ -11,5 +11,6 @@ export { drawSupervisedPanel, reviewPanel, nextMode } from "./directors/continui
 export { editTimeline } from "./directors/film-editor.js";
 export { renderTimeline, zoompan, buildAss } from "./engine/render.js";
 export * from "./types.js";
+export { ART_STYLES, getArtStyle, type ArtStyle } from "./styles.js";
 export { createStudio, type StudioOptions } from "./web/server.js";
 export { loadEnv, parseEnv } from "./env.js";

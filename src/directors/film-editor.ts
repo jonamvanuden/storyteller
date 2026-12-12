@@ -1,4 +1,5 @@
 import type { StorytellerConfig } from "../config.js";
+import { getArtStyle } from "../styles.js";
 import type { CameraPreset, Effect, NarrationClip, Shot, StoryBible, Storyboard, Style, Timeline, Transition } from "../types.js";
 
 /** Pause after narration so lines can land before the cut. */
@@ -53,6 +54,7 @@ export function editTimeline(
     shots,
     music: null,
     title: ctx.bible?.title,
+    artStyle: getArtStyle(ctx.style?.artStyle).id,
     colorMode: ctx.style?.colorMode,
     accentColor: ctx.style?.accentColor,
   };
@@ -85,7 +87,8 @@ export function dynamize(shots: Shot[], ctx: EditContext = {}): Shot[] {
     : /\bdust|desert|\bash\b|smoke|ruins?\b/i.test(text)
       ? "dust"
       : null;
-  const mono = (ctx.style?.colorMode ?? "monochrome") !== "color";
+  const art = getArtStyle(ctx.style?.artStyle);
+  const halftone = art.texture.halftone && (art.id !== "manga" || (ctx.style?.colorMode ?? "monochrome") !== "color");
   let staticUsed = false;
   const out: Shot[] = [];
 
@@ -116,8 +119,10 @@ export function dynamize(shots: Shot[], ctx: EditContext = {}): Shot[] {
 
     // 2. effects: manga texture + story atmosphere
     if (MEMORY.test(mood) && !s.effects.includes("flashback")) s.effects.push("flashback");
-    if (mono && !s.effects.includes("halftone")) s.effects.push("halftone");
-    if (!s.effects.includes("grain")) s.effects.push("grain");
+    if (halftone && !s.effects.includes("halftone")) s.effects.push("halftone");
+    if (!halftone) s.effects = s.effects.filter((e) => e !== "halftone");
+    if (art.texture.grain > 0 && !s.effects.includes("grain")) s.effects.push("grain");
+    if (art.texture.grain === 0) s.effects = s.effects.filter((e) => e !== "grain");
     if (ambience && !s.effects.includes(ambience) && !s.effects.includes("flashback") && s.shotType !== "insert") s.effects.push(ambience);
     if (["closeup", "extremeCloseup"].includes(s.shotType) && !s.effects.includes("vignette")) s.effects.push("vignette");
 

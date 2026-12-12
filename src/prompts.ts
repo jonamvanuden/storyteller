@@ -71,5 +71,5 @@ export function panelPrompt(
     order.length === 1
       ? `The reference image shows ${order[0]}. Keep their face, hair, outfit and the art style exactly consistent with it`
       : `The reference image is a model sheet showing, left to right: ${order.join(", ")}. Keep their faces, hair, outfits and the art style exactly consistent with the sheet, and draw each character only once`;
-  return `${intro}, but draw a completely NEW single manga panel (do not copy the reference layout): ${body}. ${avoid}`;
+  return `${intro}, but draw a completely NEW single panel in the same art style (do not copy the reference layout): ${body}. ${avoid}`;
 }

@@ -1,7 +1,8 @@
 import React from "react";
 import { AbsoluteFill, Easing, Img, interpolate, random, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import type { ShotLayout } from "./layout.js";
-import { ActionLines, Dust, Flash, Grain, Halftone, Rain, SpeedLines, Vignette } from "./effects.js";
+import { ActionLines, Dust, Flash, Grain, Halftone, Paper, Rain, SpeedLines, Vignette } from "./effects.js";
+import type { ArtStyle } from "../styles.js";
 
 const ease = Easing.bezier(0.33, 0, 0.2, 1);
 const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
@@ -86,9 +87,12 @@ function shake(seed: string, f: number, lead: number, fps: number, strength: num
   return { x: (random(`${seed}x${k}`) - 0.5) * amp, y: (random(`${seed}y${k}`) - 0.5) * amp, r: (random(`${seed}r${k}`) - 0.5) * amp * 0.4 };
 }
 
-export const ShotView: React.FC<{ l: ShotLayout; mono: boolean; accent?: string }> = ({ l, mono }) => {
-  const f = useCurrentFrame();
+export const ShotView: React.FC<{ l: ShotLayout; mono: boolean; accent?: string; art: ArtStyle }> = ({ l, mono, art }) => {
+  const raw = useCurrentFrame();
   const { fps, width: w } = useVideoConfig();
+  // limited animation: camera and texture update in steps (pixel art)
+  const step = Math.max(1, Math.round(fps / 6));
+  const f = art.stepped ? Math.floor(raw / step) * step : raw;
   const { shot, lead, frames } = l;
   const fx = new Set(shot.effects);
   const total = lead + frames;
@@ -140,15 +144,26 @@ export const ShotView: React.FC<{ l: ShotLayout; mono: boolean; accent?: string 
   const imgFilter = [
     fx.has("flashback") ? "grayscale(0.65) sepia(0.35) contrast(0.85) brightness(1.1)" : "",
     cam.blur > 0.2 ? `blur(${cam.blur}px)` : "",
-    mono && !fx.has("flashback") ? "contrast(1.08)" : "",
+    mono && !fx.has("flashback") ? (art.id === "noir" ? "grayscale(1) contrast(1.3)" : "contrast(1.08)") : "",
   ]
     .filter(Boolean)
     .join(" ");
 
   const glitchOn = fx.has("glitch") && (f - lead < 10 || random(`g${shot.id}${Math.floor(f / 3)}`) > 0.88);
   const src = staticFile(shot.image);
+  if (art.texture.boil) {
+    // hand-drawn "line boil": the drawing jitters slightly every few frames
+    const k = Math.floor(raw / 4);
+    cam.x += (random(`bx${shot.id}${k}`) - 0.5) * 0.25;
+    cam.y += (random(`by${shot.id}${k}`) - 0.5) * 0.25;
+    cam.rot += (random(`br${shot.id}${k}`) - 0.5) * 0.3;
+    cam.scale = Math.max(cam.scale, 1.02);
+  }
   const transform = `scale(${cam.scale}) translate(${cam.x / cam.scale}%, ${cam.y / cam.scale}%) rotate(${cam.rot}deg)`;
-  const imgStyle: React.CSSProperties = { position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", transform, filter: imgFilter || undefined };
+  const imgStyle: React.CSSProperties = {
+    position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", transform, filter: imgFilter || undefined,
+    imageRendering: art.id === "pixel" ? "pixelated" : undefined,
+  };
   const flashAt = shot.transition === "flash" || fx.has("flash") ? lead : null;
 
   return (
@@ -172,7 +187,8 @@ export const ShotView: React.FC<{ l: ShotLayout; mono: boolean; accent?: string 
         </>
       )}
       {fx.has("vignette") && !fx.has("flashback") && <Vignette />}
-      {fx.has("grain") && <Grain />}
+      {art.texture.paper && <Paper warm={art.id === "storybook"} />}
+      {fx.has("grain") && art.texture.grain > 0 && <Grain opacity={art.texture.grain} />}
       {flashAt !== null && <Flash at={flashAt} />}
       {slashEdge !== null && (
         <div

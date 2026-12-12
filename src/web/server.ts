@@ -6,6 +6,7 @@ import { Project } from "../project.js";
 import { QUALITY_PRESETS, type StorytellerConfig } from "../config.js";
 import type { FetchLike } from "../providers/deepinfra.js";
 import { UI_HTML } from "./ui.js";
+import { ART_STYLES } from "../styles.js";
 
 export interface StudioOptions {
   projectsDir: string;
@@ -25,7 +26,7 @@ interface Job {
   listeners: Set<http.ServerResponse>;
 }
 
-const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "quality", "pacing", "maxShots", "retentionRewrite"] as const;
+const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "quality", "pacing", "maxShots", "retentionRewrite", "artStyle"] as const;
 const MUSIC_KEYS = ["musicMode", "musicHint", "music"] as const;
 const AUDIO_EXT = [".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"];
 
@@ -164,6 +165,7 @@ export function createStudio(opts: StudioOptions) {
         ok: true,
         key: Boolean(process.env.DEEPINFRA_API_KEY || process.env.DEEPINFRA_TOKEN),
         stages: STAGES,
+        artStyles: Object.values(ART_STYLES).map((a) => ({ id: a.id, label: a.label, description: a.description })),
         quality: Object.fromEntries(Object.entries(QUALITY_PRESETS).map(([k, p]) => [k, { label: p.label, estimate: p.estimate, llm: p.llmModel, image: p.imageModel, edit: p.editModel, qa: p.qa ? p.qaModel : null }])),
       });
 
@@ -355,6 +357,7 @@ function pickSettings(input: unknown): Partial<StorytellerConfig> {
   if (out.pacing !== undefined && !["slow", "normal", "fast"].includes(String(out.pacing))) delete out.pacing;
   if (out.maxShots !== undefined) out.maxShots = Math.max(3, Math.min(120, Number(out.maxShots) || 0)) || null;
   if (out.retentionRewrite !== undefined) out.retentionRewrite = Boolean(out.retentionRewrite);
+  if (out.artStyle !== undefined && !ART_STYLES[String(out.artStyle)]) delete out.artStyle;
   return out as Partial<StorytellerConfig>;
 }
 

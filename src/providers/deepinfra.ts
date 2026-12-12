@@ -15,6 +15,21 @@ export class DeepInfraError extends Error {
 
 export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
 
+/** One API call, for logging and the cost summary. */
+export interface CallEvent {
+  kind: "llm" | "vision" | "image" | "edit" | "voice" | "music";
+  model: string;
+  label: string;
+  ms: number;
+  ok: boolean;
+  tokensIn?: number;
+  tokensOut?: number;
+  /** Cost reported by DeepInfra, when it reports one. */
+  cost?: number;
+  note?: string;
+  error?: string;
+}
+
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
   content: string | ContentPart[];
@@ -26,6 +41,8 @@ export interface ChatMessage {
  */
 export class DeepInfra {
   private fetch: FetchLike;
+  /** Called after every API call (success or failure). */
+  onEvent: (e: CallEvent) => void = () => {};
   constructor(
     private cfg: StorytellerConfig,
     fetchImpl?: FetchLike,
@@ -64,20 +81,43 @@ export class DeepInfra {
     throw lastErr;
   }
 
-  async chat(messages: ChatMessage[], opts: { json?: boolean; temperature?: number; maxTokens?: number; model?: string } = {}) {
+  private async timed<T>(kind: CallEvent["kind"], model: string, label: string, fn: () => Promise<{ value: T } & Partial<CallEvent>>): Promise<T> {
+    const t = Date.now();
+    try {
+      const { value, ...extra } = await fn();
+      this.onEvent({ kind, model, label, ms: Date.now() - t, ok: true, ...extra });
+      return value;
+    } catch (e) {
+      this.onEvent({ kind, model, label, ms: Date.now() - t, ok: false, error: (e as Error).message.slice(0, 160) });
+      throw e;
+    }
+  }
+
+  async chat(messages: ChatMessage[], opts: { json?: boolean; temperature?: number; maxTokens?: number; model?: string; label?: string; kind?: "llm" | "vision" } = {}) {
+    const model = opts.model ?? this.cfg.llmModel;
+    return this.timed(opts.kind ?? "llm", model, opts.label ?? "chat", async () => {
     const res = await this.request("/v1/openai/chat/completions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: opts.model ?? this.cfg.llmModel,
+        model,
         messages,
         temperature: opts.temperature ?? 0.7,
         max_tokens: opts.maxTokens ?? 8000,
         ...(opts.json ? { response_format: { type: "json_object" } } : {}),
       }),
     });
-    const data = (await res.json()) as { choices: { message: { content: string } }[] };
-    return data.choices?.[0]?.message?.content ?? "";
+    const data = (await res.json()) as {
+      choices: { message: { content: string } }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number; estimated_cost?: number };
+    };
+    return {
+      value: data.choices?.[0]?.message?.content ?? "",
+      tokensIn: data.usage?.prompt_tokens,
+      tokensOut: data.usage?.completion_tokens,
+      cost: data.usage?.estimated_cost,
+    };
+    });
   }
 
   /** Chat that must return JSON matching `schema`; retries with the validation error fed back. */
@@ -85,7 +125,7 @@ export class DeepInfra {
     system: string,
     user: string,
     schema: T,
-    opts: { temperature?: number; attempts?: number } = {},
+    opts: { temperature?: number; attempts?: number; label?: string } = {},
   ): Promise<z.infer<T>> {
     const messages: ChatMessage[] = [
       { role: "system", content: system + "\n\nRespond with a single JSON object only. No markdown, no commentary." },
@@ -94,7 +134,7 @@ export class DeepInfra {
     const attempts = opts.attempts ?? 3;
     let lastError = "";
     for (let i = 0; i < attempts; i++) {
-      const raw = await this.chat(messages, { json: true, temperature: opts.temperature });
+      const raw = await this.chat(messages, { json: true, temperature: opts.temperature, label: (opts.label ?? "chat") + (i ? ` (retry ${i})` : "") });
       try {
         const parsed = schema.safeParse(extractJson(raw));
         if (parsed.success) return parsed.data;
@@ -113,7 +153,7 @@ export class DeepInfra {
     system: string,
     parts: (string | { label: string; image: Buffer; mime?: string })[],
     schema: T,
-    opts: { model?: string; attempts?: number } = {},
+    opts: { model?: string; attempts?: number; label?: string } = {},
   ): Promise<z.infer<T>> {
     const content: ContentPart[] = [];
     for (const p of parts) {
@@ -129,7 +169,7 @@ export class DeepInfra {
     ];
     let lastError = "";
     for (let i = 0; i < (opts.attempts ?? 2); i++) {
-      const raw = await this.chat(messages, { temperature: 0.1, maxTokens: 800, model: opts.model ?? this.cfg.qaModel });
+      const raw = await this.chat(messages, { temperature: 0.1, maxTokens: 800, model: opts.model ?? this.cfg.qaModel, kind: "vision", label: opts.label ?? "vision" });
       try {
         const parsed = schema.safeParse(extractJson(raw));
         if (parsed.success) return parsed.data;
@@ -143,23 +183,25 @@ export class DeepInfra {
   }
 
   /** Text-to-image. Returns PNG/JPEG bytes. */
-  async generateImage(prompt: string, size: string, model = this.cfg.imageModel): Promise<Buffer> {
-    const res = await this.request("/v1/openai/images/generations", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model, prompt, size, n: 1, response_format: "b64_json" }),
+  async generateImage(prompt: string, size: string, model = this.cfg.imageModel, label = "image"): Promise<Buffer> {
+    return this.timed("image", model, label, async () => {
+      const res = await this.request("/v1/openai/images/generations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model, prompt, size, n: 1, response_format: "b64_json" }),
+      });
+      return { value: decodeImageResponse(await res.json()), note: size };
     });
-    return decodeImageResponse(await res.json());
   }
 
   /** Reference-guided generation: draws a new panel using `reference` for identity/style. */
-  async editImage(reference: Buffer, prompt: string, size: string, model = this.cfg.editModel): Promise<Buffer> {
+  async editImage(reference: Buffer, prompt: string, size: string, model = this.cfg.editModel, label = "edit"): Promise<Buffer> {
     try {
-      return await this.editImageOnce(reference, prompt, size, model);
+      return await this.timed("edit", model, label, async () => ({ value: await this.editImageOnce(reference, prompt, size, model), note: size }));
     } catch (e) {
       const fb = this.cfg.editFallbackModel;
       if (!fb || fb === model) throw e;
-      return await this.editImageOnce(reference, prompt, fbSize(size), fb);
+      return await this.timed("edit", fb, `${label} (fallback)`, async () => ({ value: await this.editImageOnce(reference, prompt, fbSize(size), fb), note: fbSize(size) }));
     }
   }
 
@@ -176,7 +218,14 @@ export class DeepInfra {
   }
 
   /** Instrumental score from a text brief. Tries the full parameter set, then a minimal body. */
-  async generateMusic(prompt: string, seconds: number): Promise<Buffer> {
+  async generateMusic(prompt: string, seconds: number, label = "score"): Promise<Buffer> {
+    return this.timed("music", this.cfg.musicModel, label, async () => {
+      const r = await this.generateMusicRaw(prompt, seconds);
+      return { value: r.audio, cost: r.cost, note: `${Math.round(seconds)}s requested` };
+    });
+  }
+
+  private async generateMusicRaw(prompt: string, seconds: number): Promise<{ audio: Buffer; cost?: number }> {
     const path = `/v1/inference/${this.cfg.musicModel}`;
     const full = {
       prompt,
@@ -194,20 +243,25 @@ export class DeepInfra {
       res = await this.request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(minimal) });
     }
     const type = res.headers.get("content-type") ?? "";
-    if (!type.includes("json")) return Buffer.from(await res.arrayBuffer());
-    const j = (await res.json()) as { audio?: string | null; url?: string };
+    if (!type.includes("json")) return { audio: Buffer.from(await res.arrayBuffer()) };
+    const j = (await res.json()) as { audio?: string | null; url?: string; inference_status?: { cost?: number } };
     const audio = j.audio ?? j.url;
+    const cost = j.inference_status?.cost || undefined;
     if (!audio) throw new Error("music response had no audio");
     if (/^https?:\/\//.test(audio)) {
       const dl = await this.fetch(audio);
       if (!dl.ok) throw new Error(`could not download music: HTTP ${dl.status}`);
-      return Buffer.from(await dl.arrayBuffer());
+      return { audio: Buffer.from(await dl.arrayBuffer()), cost };
     }
-    return Buffer.from(audio.replace(/^data:[^;]+;base64,/, ""), "base64");
+    return { audio: Buffer.from(audio.replace(/^data:[^;]+;base64,/, ""), "base64"), cost };
   }
 
   /** The narrator. Returns WAV bytes. */
-  async speak(text: string): Promise<Buffer> {
+  async speak(text: string, label = "narration"): Promise<Buffer> {
+    return this.timed("voice", this.cfg.ttsModel, label, async () => ({ value: await this.speakRaw(text), note: `${text.length} chars` }));
+  }
+
+  private async speakRaw(text: string): Promise<Buffer> {
     try {
       const res = await this.request("/v1/openai/audio/speech", {
         method: "POST",

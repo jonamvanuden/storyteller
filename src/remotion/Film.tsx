@@ -3,6 +3,7 @@ import { AbsoluteFill, Audio, interpolate, Sequence, spring, staticFile, useCurr
 import type { Timeline } from "../types.js";
 import { layout, type ShotLayout } from "./layout.js";
 import { ShotView } from "./Shot.js";
+import { getArtStyle, type CaptionStyle } from "../styles.js";
 
 export interface FilmProps {
   timeline: Timeline;
@@ -20,6 +21,7 @@ export const Film: React.FC<FilmProps> = ({ timeline, captions, music, musicVolu
   const { fps } = useVideoConfig();
   const { shots, total } = layout(timeline);
   const mono = (timeline.colorMode ?? "monochrome") !== "color";
+  const art = getArtStyle(timeline.artStyle);
   const accent = timeline.accentColor;
   const ramp = Math.round(fps * 0.25);
 
@@ -39,7 +41,7 @@ export const Film: React.FC<FilmProps> = ({ timeline, captions, music, musicVolu
     <AbsoluteFill style={{ background: "#000" }}>
       {shots.map((l) => (
         <Sequence key={l.shot.id} from={l.from - l.lead} durationInFrames={l.frames + l.lead} name={l.shot.id}>
-          <ShotView l={l} mono={mono} accent={accent} />
+          <ShotView l={l} mono={mono} accent={accent} art={art} />
         </Sequence>
       ))}
       {shots.map((l) =>
@@ -54,13 +56,13 @@ export const Film: React.FC<FilmProps> = ({ timeline, captions, music, musicVolu
         shots.map((l) =>
           l.shot.caption ? (
             <Sequence key={`c${l.shot.id}`} from={l.from} durationInFrames={l.frames} name={`caption ${l.shot.id}`}>
-              <Caption l={l} accent={accent} />
+              <Caption l={l} accent={accent} variant={art.caption} />
             </Sequence>
           ) : null,
         )}
       {titleCard && timeline.title && (
         <Sequence from={0} durationInFrames={Math.min(total, Math.round(fps * 2.8))} name="title">
-          <TitleCard title={timeline.title} accent={accent} />
+          <TitleCard title={timeline.title} accent={accent} variant={art.caption} />
         </Sequence>
       )}
     </AbsoluteFill>
@@ -68,7 +70,29 @@ export const Film: React.FC<FilmProps> = ({ timeline, captions, music, musicVolu
 };
 
 /** Manga narration box: pops in, words appear in step with the narrator. */
-const Caption: React.FC<{ l: ShotLayout; accent?: string }> = ({ l, accent }) => {
+/** Box look per art style. */
+function captionLook(v: CaptionStyle, size: number, accent?: string): React.CSSProperties {
+  const b = Math.max(3, size / 9);
+  switch (v) {
+    case "comic":
+      return { background: "#ffe14d", color: "#111", border: `${b}px solid #111`, boxShadow: `${size / 5}px ${size / 5}px 0 #111`, fontFamily: '"Comic Sans MS", "Arial Black", sans-serif', textTransform: "uppercase", fontWeight: 800 };
+    case "anime":
+      return { background: "rgba(10,12,24,0.72)", color: "#fff", border: "none", borderRadius: size * 0.5, boxShadow: "0 6px 24px rgba(0,0,0,0.35)", fontWeight: 600, textShadow: "0 2px 6px rgba(0,0,0,0.6)" };
+    case "storybook":
+      return { background: "rgba(255,250,238,0.92)", color: "#3b2a1a", border: `2px solid rgba(110,80,50,0.5)`, borderRadius: size * 0.7, fontFamily: 'Georgia, "Palatino Linotype", serif', fontWeight: 500, fontStyle: "italic", boxShadow: "0 4px 16px rgba(80,50,20,0.25)" };
+    case "noir":
+      return { background: "#0a0a0a", color: "#f1f1f1", border: `2px solid ${accent ?? "#f1f1f1"}`, fontFamily: '"Courier New", Courier, monospace', fontWeight: 700, letterSpacing: "0.02em" };
+    case "pixel":
+      return { background: "#1a1c2c", color: "#f4f4f4", border: `${b}px solid #f4f4f4`, boxShadow: `${b}px ${b}px 0 #000`, fontFamily: '"Lucida Console", "Courier New", monospace', fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.04em" };
+    case "clean":
+      return { background: "#ffffff", color: "#111", border: `${Math.max(2, b * 0.7)}px solid #111`, borderRadius: size * 0.25, fontFamily: '"Segoe Print", "Comic Sans MS", "Segoe UI", sans-serif', fontWeight: 700 };
+    case "manga":
+    default:
+      return { background: "#fbfaf6", color: "#0b0b0b", border: `${b}px solid #0b0b0b`, boxShadow: `${size / 4}px ${size / 4}px 0 ${accent ?? "#0b0b0b"}`, fontFamily: '"Segoe UI", "Helvetica Neue", Arial, sans-serif', fontWeight: 700 };
+  }
+}
+
+const Caption: React.FC<{ l: ShotLayout; accent?: string; variant: CaptionStyle }> = ({ l, accent, variant }) => {
   const f = useCurrentFrame();
   const { fps, width: w, height: h } = useVideoConfig();
   const words = l.shot.caption.split(/\s+/).filter(Boolean);
@@ -86,17 +110,12 @@ const Caption: React.FC<{ l: ShotLayout; accent?: string }> = ({ l, accent }) =>
           marginTop: vertical ? h * 0.68 : 0,
           marginBottom: vertical ? 0 : h * 0.07,
           maxWidth: w * (vertical ? 0.84 : 0.7),
-          background: "#fbfaf6",
-          color: "#0b0b0b",
-          border: `${Math.max(3, size / 9)}px solid #0b0b0b`,
-          boxShadow: `${size / 4}px ${size / 4}px 0 ${accent ?? "#0b0b0b"}`,
+          ...captionLook(variant, size, accent),
           padding: `${size * 0.45}px ${size * 0.7}px`,
-          fontFamily: '"Segoe UI", "Helvetica Neue", Arial, sans-serif',
-          fontWeight: 700,
           fontSize: size,
           lineHeight: 1.28,
           textAlign: "center",
-          transform: `scale(${0.75 + 0.25 * pop}) rotate(${tilt * (1.6 - 0.6 * pop)}deg)`,
+          transform: `scale(${0.75 + 0.25 * pop}) rotate(${variant === "anime" || variant === "storybook" ? 0 : tilt * (1.6 - 0.6 * pop)}deg)`,
           opacity: Math.min(pop * 1.4, 1) * out,
         }}
       >
@@ -111,7 +130,7 @@ const Caption: React.FC<{ l: ShotLayout; accent?: string }> = ({ l, accent }) =>
   );
 };
 
-const TitleCard: React.FC<{ title: string; accent?: string }> = ({ title, accent }) => {
+const TitleCard: React.FC<{ title: string; accent?: string; variant: CaptionStyle }> = ({ title, accent, variant }) => {
   const f = useCurrentFrame();
   const { fps, width: w, height: h, durationInFrames } = useVideoConfig();
   const slam = spring({ frame: f - 4, fps, config: { damping: 10, stiffness: 240 } });
@@ -124,10 +143,13 @@ const TitleCard: React.FC<{ title: string; accent?: string }> = ({ title, accent
           marginTop: h * (h > w ? 0.12 : 0.1),
           transform: `scale(${1.6 - 0.6 * slam}) rotate(-3deg)`,
           opacity: Math.min(1, slam * 2),
-          background: "#0b0b0b",
-          color: "#fbfaf6",
+          background: variant === "comic" ? "#e2322b" : variant === "storybook" ? "rgba(255,250,238,0.95)" : variant === "anime" ? "rgba(10,12,24,0.8)" : variant === "clean" ? "#fff" : "#0b0b0b",
+          color: variant === "storybook" ? "#3b2a1a" : variant === "clean" ? "#111" : variant === "comic" ? "#ffe14d" : "#fbfaf6",
+          border: variant === "clean" ? `${size / 12}px solid #111` : undefined,
+          borderRadius: variant === "storybook" || variant === "anime" ? size * 0.4 : undefined,
           padding: `${size * 0.25}px ${size * 0.55}px`,
-          fontFamily: '"Arial Black", Impact, "Segoe UI", sans-serif',
+          fontFamily:
+            variant === "storybook" ? 'Georgia, "Palatino Linotype", serif' : variant === "noir" ? '"Courier New", monospace' : variant === "pixel" ? '"Lucida Console", monospace' : '"Arial Black", Impact, "Segoe UI", sans-serif',
           fontWeight: 900,
           fontSize: size,
           letterSpacing: size * 0.06,

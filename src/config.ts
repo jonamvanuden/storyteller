@@ -48,7 +48,9 @@ export interface StorytellerConfig {
   musicModel: string;
   /** Optional steer for the AI score, e.g. "lo-fi piano", "taiko drums and synths". */
   musicHint: string | null;
-  /** Optional style override, e.g. "black and white manga with red accents". */
+  /** Art style: manga | stick | comic | anime | storybook | noir | pixel | custom (see styles.ts). */
+  artStyle: string;
+  /** Optional style details (required for "custom"), e.g. "black and white with red accents". */
   styleHint: string | null;
   /** Rough target film length in seconds, guides the storyboard. */
   targetSeconds: number | null;
@@ -159,6 +161,7 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     musicVolume: 0.35,
     musicModel: e("STORYTELLER_MUSIC_MODEL") ?? "ACE-Step/acestep-v15-xl-sft",
     musicHint: null,
+    artStyle: e("STORYTELLER_ART_STYLE") ?? "manga",
     styleHint: null,
     targetSeconds: null,
     pacing: (e("STORYTELLER_PACING") as "slow" | "normal" | "fast" | undefined) ?? "normal",

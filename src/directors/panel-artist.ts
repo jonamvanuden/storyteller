@@ -62,7 +62,7 @@ export async function drawPanelWith(ctx: PanelContext, shot: Shot, opts: DrawOpt
         const sheetRel = `shots/.refs/${shot.id}-${mode}.png`;
         await fs.mkdir(project.p("shots/.refs"), { recursive: true });
         await composeReferenceSheet(refs.map((r) => project.p(r)), project.p(sheetRel));
-        const img = await di.editImage(await fs.readFile(project.p(sheetRel)), panelPrompt(style, shot, chars, loc, mode, opts.fix), cfg.imageSize);
+        const img = await di.editImage(await fs.readFile(project.p(sheetRel)), panelPrompt(style, shot, chars, loc, mode, opts.fix), cfg.imageSize, undefined, `${shot.id} ${mode}${chars.length ? ` (${chars.map((c) => c.name).join(", ")})` : ""}`);
         await project.write(rel, img);
         return { rel, mode };
       } catch (e) {
@@ -70,7 +70,7 @@ export async function drawPanelWith(ctx: PanelContext, shot: Shot, opts: DrawOpt
       }
     }
   }
-  await project.write(rel, await di.generateImage(panelPrompt(style, shot, chars, loc, "text", opts.fix), cfg.imageSize));
+  await project.write(rel, await di.generateImage(panelPrompt(style, shot, chars, loc, "text", opts.fix), cfg.imageSize, undefined, `${shot.id} text`));
   return { rel, mode: "text" };
 }
 

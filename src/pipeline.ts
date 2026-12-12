@@ -1,7 +1,7 @@
 import { promises as fs, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { loadConfig, type StorytellerConfig } from "./config.js";
-import { DeepInfra, type FetchLike } from "./providers/deepinfra.js";
+import { DeepInfra, type CallEvent, type FetchLike } from "./providers/deepinfra.js";
 import { Project } from "./project.js";
 import { analyzeStory } from "./directors/story-analyst.js";
 import { directArt } from "./directors/art-director.js";
@@ -14,6 +14,7 @@ import { renderTimeline } from "./engine/render.js";
 import { renderWithRemotion } from "./engine/remotion.js";
 import { scoreFilm } from "./directors/music-director.js";
 import { rewriteForRetention } from "./directors/script-doctor.js";
+import { getArtStyle } from "./styles.js";
 import { mediaDuration } from "./engine/ffmpeg.js";
 import { pool } from "./util.js";
 import type { Cast, NarrationClip, Shot, StoryBible, Storyboard, Style, Timeline, World } from "./types.js";
@@ -47,6 +48,33 @@ export interface MusicInfo {
   mood?: string;
 }
 
+/** What each step does, printed when it starts. */
+const STAGE_INFO: Record<Stage, string> = {
+  analyze: "reading the script: characters, locations, tone, emotional arc",
+  style: "art director picks the visual style for every image",
+  cast: "drawing one reference portrait per character",
+  world: "drawing one background reference per location",
+  storyboard: "director plans every shot: framing, camera, effects, loops",
+  panels: "drawing every shot",
+  narrate: "recording the narrator, one clip per shot",
+  timeline: "editing: timing from real audio, camera moves, transitions, effects",
+  music: "scoring the film",
+  render: "rendering the final video",
+};
+
+const KIND_ICON: Record<CallEvent["kind"], string> = { llm: "🧠", vision: "👁", image: "🖼", edit: "🎨", voice: "🎙", music: "🎵" };
+
+const fmtTime = (ms: number) => (ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60_000)}m${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")}s`);
+const shortModel = (m: string) => m.split("/").pop() ?? m;
+const clip = (s: string, n = 60) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+
+export interface RunStats {
+  calls: Record<CallEvent["kind"], number>;
+  failed: number;
+  cost: number;
+  apiMs: number;
+}
+
 export interface RunOptions {
   /** Re-run from this stage onward (discarding its and later outputs). */
   from?: Stage;
@@ -60,6 +88,8 @@ export class Production {
   readonly project: Project;
   private _di?: DeepInfra;
   private log: (m: string) => void;
+  /** API usage of this Production instance. */
+  readonly stats: RunStats = { calls: { llm: 0, vision: 0, image: 0, edit: 0, voice: 0, music: 0 }, failed: 0, cost: 0, apiMs: 0 };
 
   constructor(
     dir: string,
@@ -74,7 +104,47 @@ export class Production {
 
   /** Lazily created so `render` works without an API key. */
   get di() {
-    return (this._di ??= new DeepInfra(this.cfg, this.fetchImpl));
+    if (!this._di) {
+      this._di = new DeepInfra(this.cfg, this.fetchImpl);
+      this._di.onEvent = (e) => this.onCall(e);
+    }
+    return this._di;
+  }
+
+  /** One log line per API call: what, which model, how long, tokens, reported cost. */
+  private onCall(e: CallEvent) {
+    const s = this.stats;
+    s.apiMs += e.ms;
+    if (!e.ok) {
+      s.failed++;
+      this.log(`    ✗ ${KIND_ICON[e.kind]} ${e.label} · ${shortModel(e.model)} · failed after ${fmtTime(e.ms)}: ${e.error}`);
+      return;
+    }
+    s.calls[e.kind]++;
+    if (e.cost) s.cost += e.cost;
+    const parts = [
+      `${KIND_ICON[e.kind]} ${e.label}`,
+      shortModel(e.model),
+      e.note,
+      e.tokensIn !== undefined ? `${e.tokensIn.toLocaleString("en")}→${(e.tokensOut ?? 0).toLocaleString("en")} tok` : undefined,
+      fmtTime(e.ms),
+      e.cost ? `$${e.cost.toFixed(4)}` : undefined,
+    ].filter(Boolean);
+    this.log(`    ${parts.join(" · ")}`);
+  }
+
+  private header() {
+    const c = this.cfg;
+    const art = getArtStyle(c.artStyle);
+    this.log(`🎬 ${this.project.id} · art style ${art.label} · quality ${c.quality} · pacing ${c.pacing} · ${c.width}×${c.height} · renderer ${c.engine}`);
+    this.log(`   models: director ${shortModel(c.llmModel)} · images ${shortModel(c.imageModel)} · characters ${c.editModel ? shortModel(c.editModel) : "off"} · voice ${shortModel(c.ttsModel)} (${c.voice}) · music ${c.musicMode === "ai" ? shortModel(c.musicModel) : c.musicMode} · art check ${c.qa ? `${shortModel(c.qaModel)}, ${c.qaRetries} redraws` : "off"}`);
+  }
+
+  private summary(ms: number) {
+    const s = this.stats;
+    const calls = (Object.entries(s.calls) as [CallEvent["kind"], number][]).filter(([, n]) => n).map(([k, n]) => `${KIND_ICON[k]} ${n} ${k}`);
+    if (!calls.length && !s.failed) return;
+    this.log(`📊 ${calls.join(" · ")}${s.failed ? ` · ✗ ${s.failed} failed` : ""} · API time ${fmtTime(s.apiMs)} · total ${fmtTime(ms)}${s.cost ? ` · reported cost $${s.cost.toFixed(3)} (images not itemised)` : ""}`);
   }
 
   static async create(dir: string, script: string, cfg: Partial<StorytellerConfig> = {}, fetchImpl?: FetchLike) {
@@ -87,15 +157,21 @@ export class Production {
     const fromIdx = opts.from ? STAGES.indexOf(opts.from) : 0;
     const toIdx = opts.to ? STAGES.indexOf(opts.to) : STAGES.length - 1;
     if (opts.from) await this.invalidate(opts.from);
+    const t0 = Date.now();
+    this.header();
     for (let i = fromIdx; i <= toIdx; i++) {
       const stage = STAGES[i]!;
+      const n = `[${i + 1}/${STAGES.length}]`;
       if (this.project.has(OUTPUT[stage])) {
-        this.log(`✓ ${stage} (cached)`);
+        this.log(`✓ ${n} ${stage}: already done, reusing`);
         continue;
       }
-      this.log(`▶ ${stage}`);
+      this.log(`▶ ${n} ${stage}: ${STAGE_INFO[stage]}`);
+      const ts = Date.now();
       await this.stage(stage);
+      this.log(`✓ ${n} ${stage} done in ${fmtTime(Date.now() - ts)}`);
     }
+    this.summary(Date.now() - t0);
     return this.project.has(OUTPUT.render) ? this.project.p(OUTPUT.render) : null;
   }
 
@@ -155,21 +231,32 @@ export class Production {
         }
         const bible = await analyzeStory(this.di, await p.readText("script.txt"));
         await p.writeJson("story-bible.json", bible);
-        this.log(`  "${bible.title}" — ${bible.characters.length} characters, ${bible.locations.length} locations`);
+        this.log(`  📖 "${bible.title}" · ${bible.genre} · ${bible.tone}`);
+        this.log(`     arc: ${bible.emotionalArc.join(" → ")} · narrator: ${bible.narrator.persona} (${bible.narrator.gender})`);
+        for (const c of bible.characters) this.log(`  👤 ${c.name} (${c.role}${c.age ? `, ${c.age}` : ""}): ${clip(`${c.appearance}${c.outfit ? `; ${c.outfit}` : ""}`, 110)}`);
+        for (const l of bible.locations) this.log(`  📍 ${l.name}: ${clip(l.description, 100)}`);
         break;
       }
       case "style": {
-        const style = await directArt(this.di, await this.bible(), this.cfg.styleHint);
+        const style = await directArt(this.di, await this.bible(), this.cfg.styleHint, this.cfg.artStyle);
         await p.writeJson("style.json", style);
-        this.log(`  style: ${style.name} (${style.colorMode})`);
+        this.log(`  🎨 ${style.name} · ${getArtStyle(style.artStyle).label} · ${style.colorMode}${style.accentColor ? ` (${style.accentColor})` : ""}`);
+        this.log(`     ${clip([style.lineWork, style.shading, style.lighting].filter(Boolean).join(" · "), 140)}`);
+        this.log(`     prompt prefix: ${clip(style.promptPrefix, 160)}`);
         break;
       }
-      case "cast":
-        await p.writeJson("cast.json", await castCharacters(this.di, p, await this.bible(), await this.style(), this.cfg, this.log));
+      case "cast": {
+        const cast = await castCharacters(this.di, p, await this.bible(), await this.style(), this.cfg, this.log);
+        await p.writeJson("cast.json", cast);
+        this.log(`  ${cast.characters.length} character portraits ready: ${cast.characters.map((c) => c.name).join(", ") || "none"}`);
         break;
-      case "world":
-        await p.writeJson("world.json", await buildWorld(this.di, p, await this.bible(), await this.style(), this.cfg, this.log));
+      }
+      case "world": {
+        const world = await buildWorld(this.di, p, await this.bible(), await this.style(), this.cfg, this.log);
+        await p.writeJson("world.json", world);
+        this.log(`  ${world.locations.length} location references ready`);
         break;
+      }
       case "storyboard": {
         const board = await storyboard(this.di, await p.readText("script.txt"), await this.bible(), await this.style(), {
           targetSeconds: this.cfg.targetSeconds,
@@ -179,17 +266,25 @@ export class Production {
         }, this.log);
         await p.writeJson("storyboard.json", board);
         const roles = board.shots.reduce<Record<string, number>>((m, s) => ((m[s.loop] = (m[s.loop] ?? 0) + 1), m), {});
-        this.log(`  ${board.shots.length} shots (${this.cfg.pacing} pacing) · loops: ${Object.entries(roles).map(([k, v]) => `${k} ${v}`).join(", ")}`);
+        this.log(`  🎞 ${board.shots.length} shots (${this.cfg.pacing} pacing) · loops: ${Object.entries(roles).map(([k, v]) => `${k} ${v}`).join(", ")}`);
+        const icon: Record<string, string> = { hook: "🪝", open: "❓", closeOpen: "↻", close: "✔", cliffhanger: "⏸", beat: "·" };
+        for (const s of board.shots) {
+          this.log(`  ${s.id.replace("shot_", "#")} ${icon[s.loop] ?? "·"} ${s.loop.padEnd(11)} ${s.shotType} · ${s.camera}${s.characters.length ? ` · 👤 ${s.characters.join(", ")}` : ""}`);
+          this.log(`       ${s.narration ? `"${clip(s.narration, 70)}"` : "(silent)"}${s.question ? `  ? ${clip(s.question, 50)}` : ""}`);
+        }
         break;
       }
       case "panels": {
         const board = await p.readJson<Storyboard>("storyboard.json");
         const ctx = await this.panelContext();
-        if (this.cfg.qa) this.log(`  continuity supervisor on (${this.cfg.qaModel}, up to ${this.cfg.qaRetries} redraws)`);
+        if (this.cfg.qa) this.log(`  art check on: ${shortModel(this.cfg.qaModel)}, up to ${this.cfg.qaRetries} redraws per panel`);
+        let done = 0;
+        const todo = board.shots.filter((s) => !p.has(`shots/${s.id}.png`)).length;
         await pool(board.shots, this.cfg.concurrency, async (shot) => {
           if (p.has(`shots/${shot.id}.png`)) return;
-          this.log(`  drawing ${shot.id}: ${shot.visual.slice(0, 70)}`);
+          this.log(`  ✏ ${shot.id}: ${clip(shot.visual, 90)}`);
           await this.drawShot(shot, ctx);
+          this.log(`  ▣ ${shot.id} drawn (${++done}/${todo})`);
         });
         await p.write("shots/.done", new Date().toISOString());
         break;
@@ -199,6 +294,8 @@ export class Production {
         const bible = await this.bible();
         const clips = await pool(board.shots, this.cfg.concurrency, (shot) => this.narrateShot(shot, bible));
         await p.writeJson("narration.json", clips);
+        const spoken = clips.filter((c) => c.file);
+        this.log(`  🎙 voice ${this.cfg.voice} · ${spoken.length} clips · ${spoken.reduce((a, c) => a + c.duration, 0).toFixed(1)}s of narration`);
         break;
       }
       case "timeline": {
@@ -210,16 +307,23 @@ export class Production {
           script: await p.readText("script.txt"),
         });
         await p.writeJson("timeline.json", tl);
-        this.log(`  ${tl.shots.length} shots, ${tl.duration.toFixed(1)}s`);
+        this.log(`  ⏱ ${tl.shots.length} shots · ${tl.duration.toFixed(1)}s · ${getArtStyle(tl.artStyle).label} texture`);
+        for (const s of tl.shots) {
+          const at = `${Math.floor(s.start / 60)}:${(s.start % 60).toFixed(1).padStart(4, "0")}`;
+          this.log(`  ${at} ${s.id.replace("shot_", "#")} ${s.duration.toFixed(1)}s · ${s.transition} → ${s.camera}${s.effects.length ? ` · fx ${s.effects.join(", ")}` : ""}`);
+        }
         break;
       }
       case "music": {
-        await p.writeJson("music.json", await this.makeMusic());
+        const m = await this.makeMusic();
+        await p.writeJson("music.json", m);
+        if (m.file && m.mode === "ai") this.log(`  🎵 score saved: ${m.file}${m.mood ? ` · ${m.mood}` : ""}`);
         break;
       }
       case "render": {
         const tl = await p.readJson<Timeline>("timeline.json");
         tl.music = await this.musicTrack();
+        this.log(`  ${tl.shots.length} shots · ${tl.duration.toFixed(1)}s · ${tl.width}×${tl.height} @ ${tl.fps}fps · music ${tl.music ? "on" : "off"} · captions ${this.cfg.captions ? "on" : "off"}`);
         if (this.cfg.engine === "remotion") {
           try {
             const out = await renderWithRemotion(p, tl, {
@@ -237,7 +341,7 @@ export class Production {
           }
         }
         const out = await renderTimeline(p, tl, {
-          motion: this.cfg.motion,
+          motion: getArtStyle(tl.artStyle).stepped ? "stepped" : this.cfg.motion,
           captions: this.cfg.captions,
           musicVolume: this.cfg.musicVolume,
           concurrency: this.cfg.concurrency,
@@ -278,7 +382,7 @@ export class Production {
     const brief = await scoreFilm(this.di, await this.bible(), await this.style(), await p.readJson<Storyboard>("storyboard.json"), tl.duration, this.cfg.musicHint);
     this.log(`  score: ${brief.prompt}`);
     // a few seconds longer than the film so the end fade never hits the loop point
-    const audio = await this.di.generateMusic(brief.prompt, Math.min(240, Math.ceil(tl.duration) + 6));
+    const audio = await this.di.generateMusic(brief.prompt, Math.min(240, Math.ceil(tl.duration) + 6), "score");
     const rel = `audio/music.${audio.subarray(0, 4).toString("ascii") === "RIFF" ? "wav" : "mp3"}`;
     await p.write(rel, audio);
     return { mode: "ai", file: rel, prompt: brief.prompt, mood: brief.mood };
@@ -298,8 +402,7 @@ export class Production {
     const rel = `audio/${shot.id}.wav`;
     if (!this.project.has(rel)) {
       if (this.cfg.voice === "auto") this.cfg.voice = KOKORO_VOICES[bible.narrator.gender] ?? "am_michael";
-      this.log(`  narrating ${shot.id}`);
-      await this.project.write(rel, await this.di.speak(shot.narration));
+      await this.project.write(rel, await this.di.speak(shot.narration, shot.id));
     }
     return { shotId: shot.id, file: rel, duration: await mediaDuration(this.project.p(rel)) };
   }

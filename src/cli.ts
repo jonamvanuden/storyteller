@@ -5,6 +5,7 @@ import path from "node:path";
 import { Production, STAGES, type Stage } from "./pipeline.js";
 import type { StorytellerConfig } from "./config.js";
 import { loadEnv } from "./env.js";
+import { ART_STYLES } from "./styles.js";
 
 const envFile = loadEnv();
 
@@ -22,7 +23,8 @@ Stages: ${STAGES.join(" → ")}
 
 Options
   --quality low|medium|high  model set: low = fast drafts, medium = balanced (default), high = FLUX.2 Pro + strict art check
-  --style "<look>"         force a manga look, e.g. "black and white manga with red accents"
+  --art-style <id>         manga (default) | stick | comic | anime | storybook | noir | pixel | custom
+  --style "<details>"      style details, e.g. "black and white with red accents" (required for custom)
   --music <file>           use your own background track instead of the AI score
   --music-hint "<style>"   steer the AI score, e.g. "lo-fi piano" or "taiko drums and dark synths"
   --no-music               no background music
@@ -55,6 +57,7 @@ async function main() {
       from: { type: "string" },
       to: { type: "string" },
       style: { type: "string" },
+      "art-style": { type: "string" },
       music: { type: "string" },
       "music-volume": { type: "string" },
       "music-hint": { type: "string" },
@@ -98,6 +101,7 @@ async function main() {
   const cfg: Partial<StorytellerConfig> = {
     ...dims,
     styleHint: v.style ?? null,
+    artStyle: v["art-style"] && ART_STYLES[v["art-style"]] ? v["art-style"] : undefined,
     quality: v.quality === "low" || v.quality === "medium" || v.quality === "high" ? v.quality : undefined,
     music: v.music ? path.resolve(v.music) : undefined,
     musicVolume: num(v["music-volume"]),
