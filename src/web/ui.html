@@ -116,7 +116,7 @@
 <script>
 const STAGES = ["analyze","style","cast","world","storyboard","panels","narrate","timeline","music","render"];
 const VOICES = [["auto","Auto (from story)"],["am_michael","Michael — US male"],["am_adam","Adam — US male"],["bm_george","George — UK male"],["af_heart","Heart — US female"],["af_bella","Bella — US female"],["bf_emma","Emma — UK female"]];
-let state = { current: null, info: null, tab: "storyboard", es: null, logs: [], poll: null };
+let state = { current: null, info: null, tab: "storyboard", es: null, logs: [], poll: null, presets: {} };
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -143,6 +143,7 @@ function zoom(src) {
 async function health() {
   try {
     const h = await api("/api/health");
+    state.presets = h.quality || {};
     $("#keyDot").className = "dot " + (h.key ? "ok" : "bad");
     $("#keyText").textContent = h.key ? "DeepInfra key loaded" : "No DEEPINFRA_API_KEY in .env";
   } catch { $("#keyText").textContent = "server offline"; }
@@ -160,8 +161,13 @@ async function loadProjects() {
 
 function settingsForm(s = {}) {
   const aspect = s.width && s.height ? (s.width > s.height ? "landscape" : s.width === s.height ? "square" : "vertical") : "vertical";
+  const q = s.quality || "medium";
+  const qp = (k) => state.presets[k] || {};
   return `
   <div class="grid g4">
+    <div><label>Quality</label><select id="sQuality" onchange="qualityChanged()">
+      ${["low", "medium", "high"].map((k) => `<option value="${k}" ${q === k ? "selected" : ""}>${esc(qp(k).label || k)}</option>`).join("")}</select></div>
+    <div style="grid-column: span 3" id="qualityInfo" class="muted"></div>
     <div style="grid-column: span 2"><label>Manga look (optional)</label><input type="text" id="sStyle" placeholder="e.g. black and white manga with red accents" value="${esc(s.styleHint)}"></div>
     <div><label>Narrator voice</label><select id="sVoice">${VOICES.map(([v, n]) => `<option value="${v}" ${(s.voice || "auto") === v ? "selected" : ""}>${n}</option>`).join("")}</select></div>
     <div><label>Format</label><select id="sAspect">
@@ -174,7 +180,7 @@ function settingsForm(s = {}) {
       <option value="remotion" ${(s.engine || "remotion") === "remotion" ? "selected" : ""}>Remotion: dynamic manga FX</option>
       <option value="ffmpeg" ${s.engine === "ffmpeg" ? "selected" : ""}>ffmpeg: fast and simple</option></select></div>
     <div><label class="check"><input type="checkbox" id="sTitle" ${s.titleCard === false ? "" : "checked"}> Title stamp</label></div>
-    <div><label class="check"><input type="checkbox" id="sQa" ${s.qa === false ? "" : "checked"}> AI art check + redraw</label></div>
+    <div><label class="check"><input type="checkbox" id="sQa" ${s.qa === false || (s.qa === undefined && q === "low") ? "" : "checked"} onchange="this.dataset.touched=1"> AI art check + redraw</label></div>
     <div><label class="check"><input type="checkbox" id="sStepped" ${s.motion === "stepped" ? "checked" : ""}> Stepped motion (ffmpeg)</label></div>
     <div><label class="check"><input type="checkbox" id="sCaptions" ${s.captions === false ? "" : "checked"}> Burn captions</label></div>
     <div><label>Background music</label><select id="sMusic" onchange="musicModeChanged()">
@@ -188,6 +194,13 @@ function settingsForm(s = {}) {
     <div><label>Music volume <span id="volVal">${Math.round((s.musicVolume ?? 0.35) * 100)}%</span></label>
       <input type="range" id="sMusicVol" min="0" max="1" step="0.05" value="${esc(s.musicVolume ?? 0.35)}" oninput="$('#volVal').textContent=Math.round(this.value*100)+'%'" style="width:100%"></div>
   </div>`;
+}
+function qualityChanged() {
+  const k = $("#sQuality")?.value, p = state.presets[k];
+  const box = $("#qualityInfo"); if (!box || !p) return;
+  const short = (m) => (m || "").split("/").pop();
+  box.innerHTML = `<label>&nbsp;</label><div style="font-size:12px;line-height:1.5">${esc(p.estimate)} · images ${esc(short(p.image))} · characters ${esc(short(p.edit))} · director ${esc(short(p.llm))} · art check ${p.qa ? esc(short(p.qa)) : "off"}</div>`;
+  const qa = $("#sQa"); if (qa && !qa.dataset.touched) qa.checked = !!p.qa;
 }
 function musicModeChanged() {
   const m = $("#sMusic")?.value;
@@ -215,6 +228,7 @@ function readSettings() {
     engine: $("#sEngine").value,
     titleCard: $("#sTitle").checked,
     qa: $("#sQa").checked,
+    quality: $("#sQuality").value,
     musicMode: $("#sMusic").value,
     musicHint: $("#sMusicHint").value.trim(),
     musicVolume: Number($("#sMusicVol").value),
@@ -235,7 +249,7 @@ function showNew() {
         <button class="btn" onclick="createFilm(false)">Create only</button>
       </div>
     </div>`;
-  musicModeChanged();
+  musicModeChanged(); qualityChanged();
 }
 async function createFilm(start) {
   try {
@@ -377,9 +391,9 @@ function tabSettings() {
     <div><label>Script</label><textarea class="script" id="eScript">${esc(info.script)}</textarea></div>
     <div class="row"><button class="btn" onclick="saveScript()">Save script</button><span class="muted" style="font-size:12px">After changing the script, re-run from <b>analyze</b>.</span></div>
     <h2>Settings</h2>${settingsForm(info.settings || {})}
-    <div class="row"><button class="btn" onclick="saveSettings()">Save settings</button><span class="muted" style="font-size:12px">Look → re-run from style · voice/speed → from narrate · format/renderer/captions/volume → re-render · camera &amp; FX → re-run from timeline · music choice → Resume.</span></div>
+    <div class="row"><button class="btn" onclick="saveSettings()">Save settings</button><span class="muted" style="font-size:12px">Look → re-run from style · voice/speed → from narrate · quality → re-run from analyze (or redraw shots) · format/renderer/captions/volume → re-render · camera &amp; FX → re-run from timeline · music choice → Resume.</span></div>
   </div>`;
-  musicModeChanged();
+  musicModeChanged(); qualityChanged();
 }
 function tabLog() { $("#tab").innerHTML = `<pre class="log" id="log"></pre>`; renderLog(); const p = $("#log"); p.scrollTop = p.scrollHeight; }
 

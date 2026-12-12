@@ -154,6 +154,16 @@ export class DeepInfra {
 
   /** Reference-guided generation: draws a new panel using `reference` for identity/style. */
   async editImage(reference: Buffer, prompt: string, size: string, model = this.cfg.editModel): Promise<Buffer> {
+    try {
+      return await this.editImageOnce(reference, prompt, size, model);
+    } catch (e) {
+      const fb = this.cfg.editFallbackModel;
+      if (!fb || fb === model) throw e;
+      return await this.editImageOnce(reference, prompt, fbSize(size), fb);
+    }
+  }
+
+  private async editImageOnce(reference: Buffer, prompt: string, size: string, model: string): Promise<Buffer> {
     const form = new FormData();
     form.append("model", model);
     form.append("prompt", prompt);
@@ -222,6 +232,13 @@ export class DeepInfra {
       return await decodeAudioResponse(res);
     }
   }
+}
+
+/** Kontext-class models want ~1MP; map the high-res sizes back. */
+function fbSize(size: string) {
+  const [w, h] = size.split("x").map(Number);
+  if (!w || !h) return size;
+  return w < h ? "768x1344" : w > h ? "1344x768" : "1024x1024";
 }
 
 export function extractJson(raw: string): unknown {

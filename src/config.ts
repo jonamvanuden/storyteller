@@ -1,6 +1,10 @@
 export interface StorytellerConfig {
   apiKey: string;
   baseUrl: string;
+  /** Picks the model set (see QUALITY_PRESETS). Individual model options override it. */
+  quality: "low" | "medium" | "high";
+  /** Second edit model tried before giving up on reference-guided drawing. */
+  editFallbackModel: string;
   /** Chat model for every director (OpenAI-compatible). */
   llmModel: string;
   /** Text-to-image model for master references and fallback panels. */
@@ -50,44 +54,110 @@ export interface StorytellerConfig {
   targetSeconds: number | null;
 }
 
+export type Quality = "low" | "medium" | "high";
+
+type Orientation = "vertical" | "landscape" | "square";
+
+export interface QualityPreset {
+  label: string;
+  llmModel: string;
+  imageModel: string;
+  editModel: string;
+  /** Tried when the edit model rejects a request, before falling back to text-to-image. */
+  editFallbackModel: string;
+  qa: boolean;
+  qaModel: string;
+  qaRetries: number;
+  sizes: Record<Orientation, string>;
+  /** Rough cost per minute of film, for the UI. */
+  estimate: string;
+}
+
+/** Which DeepInfra models each quality level uses. Env vars and explicit options still override. */
+export const QUALITY_PRESETS: Record<Quality, QualityPreset> = {
+  low: {
+    label: "Low: fast drafts",
+    llmModel: "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+    imageModel: "black-forest-labs/FLUX-1-schnell",
+    editModel: "black-forest-labs/FLUX.1-Kontext-dev",
+    editFallbackModel: "",
+    qa: false,
+    qaModel: "Qwen/Qwen3-VL-30B-A3B-Instruct",
+    qaRetries: 0,
+    sizes: { vertical: "768x1344", landscape: "1344x768", square: "1024x1024" },
+    estimate: "≈ $0.10–0.20 / min",
+  },
+  medium: {
+    label: "Medium: balanced",
+    llmModel: "Qwen/Qwen3-235B-A22B-Instruct-2507",
+    imageModel: "black-forest-labs/FLUX-1-dev",
+    editModel: "black-forest-labs/FLUX.1-Kontext-dev",
+    editFallbackModel: "",
+    qa: true,
+    qaModel: "Qwen/Qwen3-VL-30B-A3B-Instruct",
+    qaRetries: 1,
+    sizes: { vertical: "768x1344", landscape: "1344x768", square: "1024x1024" },
+    estimate: "≈ $0.30–0.50 / min",
+  },
+  high: {
+    label: "High: best consistency",
+    llmModel: "deepseek-ai/DeepSeek-V3.1",
+    imageModel: "black-forest-labs/FLUX-2-pro",
+    editModel: "black-forest-labs/FLUX-2-pro",
+    editFallbackModel: "black-forest-labs/FLUX.1-Kontext-dev",
+    qa: true,
+    qaModel: "Qwen/Qwen3-VL-235B-A22B-Instruct",
+    qaRetries: 3,
+    sizes: { vertical: "800x1440", landscape: "1440x800", square: "1440x1440" },
+    estimate: "≈ $1–2 / min",
+  },
+};
+
 export function loadConfig(overrides: Partial<StorytellerConfig> = {}): StorytellerConfig {
   const env = process.env;
-  const vertical = (overrides.width ?? 1080) < (overrides.height ?? 1920);
+  const o = stripUndefined(overrides);
+  const quality = (o.quality ?? (env.STORYTELLER_QUALITY as Quality | undefined) ?? "medium") as Quality;
+  const preset = QUALITY_PRESETS[quality] ?? QUALITY_PRESETS.medium;
+  const width = o.width ?? 1080;
+  const height = o.height ?? 1920;
+  const orientation: Orientation = width < height ? "vertical" : width > height ? "landscape" : "square";
+  const e = (k: string) => (env[k] === undefined || env[k] === "" ? undefined : env[k]);
+
   const cfg: StorytellerConfig = {
     apiKey: env.DEEPINFRA_API_KEY ?? env.DEEPINFRA_TOKEN ?? "",
     baseUrl: env.DEEPINFRA_BASE_URL ?? "https://api.deepinfra.com",
-    llmModel: env.STORYTELLER_LLM_MODEL ?? "meta-llama/Llama-3.3-70B-Instruct-Turbo",
-    imageModel: env.STORYTELLER_IMAGE_MODEL ?? "black-forest-labs/FLUX-1-dev",
-    editModel: env.STORYTELLER_EDIT_MODEL ?? "black-forest-labs/FLUX.1-Kontext-dev",
-    ttsModel: env.STORYTELLER_TTS_MODEL ?? "hexgrad/Kokoro-82M",
-    voice: env.STORYTELLER_VOICE ?? "auto",
-    speechSpeed: Number(env.STORYTELLER_SPEECH_SPEED ?? 1),
-    width: 1080,
-    height: 1920,
+    quality,
+    llmModel: e("STORYTELLER_LLM_MODEL") ?? preset.llmModel,
+    imageModel: e("STORYTELLER_IMAGE_MODEL") ?? preset.imageModel,
+    editModel: env.STORYTELLER_EDIT_MODEL ?? preset.editModel,
+    editFallbackModel: env.STORYTELLER_EDIT_FALLBACK_MODEL ?? preset.editFallbackModel,
+    ttsModel: e("STORYTELLER_TTS_MODEL") ?? "hexgrad/Kokoro-82M",
+    voice: e("STORYTELLER_VOICE") ?? "auto",
+    speechSpeed: Number(e("STORYTELLER_SPEECH_SPEED") ?? 1),
+    width,
+    height,
     fps: 30,
-    imageSize: vertical ? "768x1344" : "1344x768",
+    imageSize: preset.sizes[orientation],
     concurrency: 3,
     motion: "smooth",
     captions: true,
-    qa: env.STORYTELLER_QA !== "0",
-    qaModel: env.STORYTELLER_QA_MODEL ?? "Qwen/Qwen3-VL-235B-A22B-Instruct",
-    qaRetries: Number(env.STORYTELLER_QA_RETRIES ?? 2),
+    qa: e("STORYTELLER_QA") !== undefined ? env.STORYTELLER_QA !== "0" : preset.qa,
+    qaModel: e("STORYTELLER_QA_MODEL") ?? preset.qaModel,
+    qaRetries: Number(e("STORYTELLER_QA_RETRIES") ?? preset.qaRetries),
     qaThreshold: 7,
-    engine: (env.STORYTELLER_ENGINE as "remotion" | "ffmpeg") ?? "remotion",
+    engine: (e("STORYTELLER_ENGINE") as "remotion" | "ffmpeg" | undefined) ?? "remotion",
     titleCard: true,
-    browser: env.STORYTELLER_BROWSER ?? null,
+    browser: e("STORYTELLER_BROWSER") ?? null,
     musicMode: "ai",
     music: null,
     musicVolume: 0.35,
-    musicModel: env.STORYTELLER_MUSIC_MODEL ?? "ACE-Step/acestep-v15-xl-sft",
+    musicModel: e("STORYTELLER_MUSIC_MODEL") ?? "ACE-Step/acestep-v15-xl-sft",
     musicHint: null,
     styleHint: null,
     targetSeconds: null,
-    ...stripUndefined(overrides),
+    ...o,
   };
-  if (overrides.width && overrides.height && !overrides.imageSize) {
-    cfg.imageSize = cfg.width < cfg.height ? "768x1344" : cfg.width > cfg.height ? "1344x768" : "1024x1024";
-  }
+  cfg.quality = quality;
   return cfg;
 }
 

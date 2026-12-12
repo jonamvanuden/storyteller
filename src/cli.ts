@@ -21,6 +21,7 @@ Usage
 Stages: ${STAGES.join(" → ")}
 
 Options
+  --quality low|medium|high  model set: low = fast drafts, medium = balanced (default), high = FLUX.2 Pro + strict art check
   --style "<look>"         force a manga look, e.g. "black and white manga with red accents"
   --music <file>           use your own background track instead of the AI score
   --music-hint "<style>"   steer the AI score, e.g. "lo-fi piano" or "taiko drums and dark synths"
@@ -47,6 +48,7 @@ async function main() {
     allowPositionals: true,
     options: {
       out: { type: "string", short: "o" },
+      quality: { type: "string", short: "q" },
       from: { type: "string" },
       to: { type: "string" },
       style: { type: "string" },
@@ -90,6 +92,7 @@ async function main() {
   const cfg: Partial<StorytellerConfig> = {
     ...dims,
     styleHint: v.style ?? null,
+    quality: v.quality === "low" || v.quality === "medium" || v.quality === "high" ? v.quality : undefined,
     music: v.music ? path.resolve(v.music) : undefined,
     musicVolume: num(v["music-volume"]),
     musicHint: v["music-hint"],

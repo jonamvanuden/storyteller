@@ -3,7 +3,7 @@ import { createReadStream, existsSync, promises as fs, statSync } from "node:fs"
 import path from "node:path";
 import { Production, STAGES, type Stage } from "../pipeline.js";
 import { Project } from "../project.js";
-import type { StorytellerConfig } from "../config.js";
+import { QUALITY_PRESETS, type StorytellerConfig } from "../config.js";
 import type { FetchLike } from "../providers/deepinfra.js";
 import { UI_HTML } from "./ui.js";
 
@@ -25,7 +25,7 @@ interface Job {
   listeners: Set<http.ServerResponse>;
 }
 
-const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa"] as const;
+const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "quality"] as const;
 const MUSIC_KEYS = ["musicMode", "musicHint", "music"] as const;
 const AUDIO_EXT = [".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"];
 
@@ -158,7 +158,13 @@ export function createStudio(opts: StudioOptions) {
 
     if (parts[0] !== "api") throw new HttpError(404, "not found");
 
-    if (parts[1] === "health") return json(res, { ok: true, key: Boolean(process.env.DEEPINFRA_API_KEY || process.env.DEEPINFRA_TOKEN), stages: STAGES });
+    if (parts[1] === "health")
+      return json(res, {
+        ok: true,
+        key: Boolean(process.env.DEEPINFRA_API_KEY || process.env.DEEPINFRA_TOKEN),
+        stages: STAGES,
+        quality: Object.fromEntries(Object.entries(QUALITY_PRESETS).map(([k, p]) => [k, { label: p.label, estimate: p.estimate, llm: p.llmModel, image: p.imageModel, edit: p.editModel, qa: p.qa ? p.qaModel : null }])),
+      });
 
     if (parts[1] === "projects" && parts.length === 2) {
       if (method === "GET") return json(res, await listProjects());
@@ -343,6 +349,7 @@ function pickSettings(input: unknown): Partial<StorytellerConfig> {
   if (out.engine !== undefined && !["remotion", "ffmpeg"].includes(String(out.engine))) delete out.engine;
   if (out.titleCard !== undefined) out.titleCard = Boolean(out.titleCard);
   if (out.qa !== undefined) out.qa = Boolean(out.qa);
+  if (out.quality !== undefined && !["low", "medium", "high"].includes(String(out.quality))) delete out.quality;
   return out as Partial<StorytellerConfig>;
 }
 

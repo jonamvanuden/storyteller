@@ -41,7 +41,7 @@ describe("continuity supervisor", () => {
 
     // 6 shots reviewed once + 1 redraw for shot_003 + 2 redraws for shot_002
     expect(calls.vision).toHaveLength(6 + 1 + 2);
-    expect(calls.vision.every((v) => v.model === "Qwen/Qwen3-VL-235B-A22B-Instruct")).toBe(true);
+    expect(calls.vision.every((v) => v.model === "Qwen/Qwen3-VL-30B-A3B-Instruct")).toBe(true); // medium preset
     expect(calls.vision.find((v) => v.shot === "shot_003")!.images).toBeGreaterThanOrEqual(2); // ref(s) + candidate
 
     const r3 = JSON.parse(readFileSync(path.join(dir, "shots/.qa/shot_003.json"), "utf8")) as QAReport;

@@ -70,6 +70,8 @@ export interface Calls {
   musicBodies: any[];
   vision: { shot: string; images: number; model: string }[];
   prompts: { kind: "gen" | "edit"; prompt: string }[];
+  editModels: string[];
+  genModels: string[];
 }
 
 /** Scripted reviewer: per shot, a queue of reviews; anything else passes with 9. */
@@ -77,8 +79,8 @@ export type ReviewScript = Record<string, { score: number; issues: string[]; fix
 
 export const SCORE = { prompt: "dark ambient, low strings, sparse piano, 70 bpm, rain texture, instrumental, no vocals, cinematic underscore", mood: "melancholic", bpm: 70 };
 
-export function fakeDeepInfra(opts: { failEditOnce?: boolean; musicRejectsFullBody?: boolean; reviews?: ReviewScript; visionDown?: boolean } = {}) {
-  const calls: Calls = { chat: [], gen: 0, edit: 0, speech: 0, music: 0, musicBodies: [], vision: [], prompts: [] };
+export function fakeDeepInfra(opts: { rejectEditModel?: string; failEditOnce?: boolean; musicRejectsFullBody?: boolean; reviews?: ReviewScript; visionDown?: boolean } = {}) {
+  const calls: Calls = { chat: [], gen: 0, edit: 0, speech: 0, music: 0, musicBodies: [], vision: [], prompts: [], editModels: [], genModels: [] };
   const queues: ReviewScript = JSON.parse(JSON.stringify(opts.reviews ?? {}));
   const imgA = png("#222222");
   const imgB = png("#bbbbbb");
@@ -107,13 +109,17 @@ export function fakeDeepInfra(opts: { failEditOnce?: boolean; musicRejectsFullBo
     }
     if (u.endsWith("/v1/openai/images/generations")) {
       calls.gen++;
-      calls.prompts.push({ kind: "gen", prompt: JSON.parse(String(init!.body)).prompt });
+      const gb = JSON.parse(String(init!.body));
+      calls.prompts.push({ kind: "gen", prompt: gb.prompt });
+      calls.genModels.push(`${gb.model}@${gb.size}`);
       return json({ data: [{ b64_json: (calls.gen % 2 ? imgA : imgB).toString("base64") }] });
     }
     if (u.endsWith("/v1/images/edits")) {
       calls.edit++;
       if (!(init!.body instanceof FormData)) throw new Error("edit must be multipart");
       calls.prompts.push({ kind: "edit", prompt: String(init!.body.get("prompt")) });
+      calls.editModels.push(`${init!.body.get("model")}@${init!.body.get("size")}`);
+      if (opts.rejectEditModel && init!.body.get("model") === opts.rejectEditModel) return json({ detail: "edits not supported" }, 422);
       if (opts.failEditOnce && !editFailed) {
         editFailed = true;
         return json({ detail: "model does not support edits" }, 422);

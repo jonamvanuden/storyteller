@@ -85,16 +85,30 @@ and you can hand-edit any JSON (e.g. tweak `storyboard.json`) and re-run from th
 **Transitions:** `cut` (with punch-in), `flash`, `slash`, `whip`, `zoom`, `wipe`, `fade`.
 Camera and FX changes are free to re-apply: `storyteller run <project> --from timeline` (no API calls except a missing music step).
 
+## Quality presets
+
+`--quality low|medium|high` (or the **Quality** switch in the studio, or `STORYTELLER_QUALITY` in `.env`) picks the model set:
+
+| | Low: drafts | Medium: default | High: best consistency |
+|---|---|---|---|
+| Director (LLM) | Llama-3.3-70B-Turbo | Qwen3-235B-A22B-Instruct-2507 | DeepSeek-V3.1 |
+| Images | FLUX-1-schnell | FLUX-1-dev | FLUX-2-pro (800×1440) |
+| Character panels | FLUX.1-Kontext-dev | FLUX.1-Kontext-dev | FLUX-2-pro (multi-reference), Kontext fallback |
+| Art check (QA) | off | Qwen3-VL-30B, 1 redraw | Qwen3-VL-235B, 3 redraws |
+| Rough cost | $0.10–0.20 / min | $0.30–0.50 / min | $1–2 / min |
+
+Narrator (Kokoro) and music (ACE-Step) are the same in every preset. Any single model can still be overridden.
+
 ## Models (override via flags or env)
 
 | Env | Default |
 |---|---|
-| `STORYTELLER_LLM_MODEL` | `meta-llama/Llama-3.3-70B-Instruct-Turbo` |
-| `STORYTELLER_IMAGE_MODEL` | `black-forest-labs/FLUX-1-dev` |
-| `STORYTELLER_EDIT_MODEL` | `black-forest-labs/FLUX.1-Kontext-dev` (empty = text-to-image only) |
+| `STORYTELLER_LLM_MODEL` | from the quality preset |
+| `STORYTELLER_IMAGE_MODEL` | from the quality preset |
+| `STORYTELLER_EDIT_MODEL` | from the quality preset (empty = text-to-image only) |
 | `STORYTELLER_TTS_MODEL` | `hexgrad/Kokoro-82M` |
 | `STORYTELLER_MUSIC_MODEL` | `ACE-Step/acestep-v15-xl-sft` |
-| `STORYTELLER_QA_MODEL` | `Qwen/Qwen3-VL-235B-A22B-Instruct` (`STORYTELLER_QA=0` or `--no-qa` to disable) |
+| `STORYTELLER_QA_MODEL` | from the quality preset (`STORYTELLER_QA=0` or `--no-qa` to disable) |
 | `STORYTELLER_VOICE` | `auto` (male `am_michael` / female `af_heart`, chosen from the story) |
 
 If a reference-guided edit fails (e.g. the model doesn't support `images/edits`), that panel falls back to
