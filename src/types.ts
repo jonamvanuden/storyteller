@@ -1,0 +1,157 @@
+import { z } from "zod";
+
+/** Phase 1 — story analyst output. Single source of truth for the production. */
+export const StoryBibleSchema = z.object({
+  title: z.string(),
+  logline: z.string().default(""),
+  genre: z.string().default(""),
+  setting: z.string().default(""),
+  tone: z.string().default(""),
+  themes: z.array(z.string()).default([]),
+  narrator: z
+    .object({
+      persona: z.string().default("calm, cinematic storyteller"),
+      gender: z.enum(["male", "female", "neutral"]).default("male"),
+    })
+    .default({}),
+  characters: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        role: z.string().default(""),
+        age: z.union([z.number(), z.string()]).optional(),
+        personality: z.string().default(""),
+        appearance: z.string().describe("hair, eyes, build, distinguishing features"),
+        outfit: z.string().default(""),
+      }),
+    )
+    .default([]),
+  locations: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        description: z.string(),
+      }),
+    )
+    .default([]),
+  emotionalArc: z.array(z.string()).default([]),
+});
+export type StoryBible = z.infer<typeof StoryBibleSchema>;
+
+/** Phase 2 — art director output (style.json). */
+export const StyleSchema = z.object({
+  name: z.string(),
+  colorMode: z.enum(["monochrome", "monochrome+accent", "color"]).default("monochrome"),
+  accentColor: z.string().optional(),
+  lineWork: z.string().default("bold confident ink lines"),
+  shading: z.string().default("screentone shading, hatching"),
+  lighting: z.string().default("high contrast"),
+  atmosphere: z.string().default(""),
+  /** Prepended to every image prompt. */
+  promptPrefix: z.string(),
+  /** Things to avoid, appended as "Avoid: ..." */
+  avoid: z.string().default("photorealism, 3d render, text, speech bubbles, watermark, signature"),
+});
+export type Style = z.infer<typeof StyleSchema>;
+
+export const CAMERA_PRESETS = [
+  "static",
+  "slowPushIn",
+  "slowPullOut",
+  "panLeft",
+  "panRight",
+  "panUp",
+  "panDown",
+  "impactZoom",
+  "shake",
+] as const;
+export type CameraPreset = (typeof CAMERA_PRESETS)[number];
+
+export const SHOT_TYPES = [
+  "establishing",
+  "wide",
+  "medium",
+  "closeup",
+  "extremeCloseup",
+  "insert",
+  "overShoulder",
+  "lowAngle",
+  "highAngle",
+] as const;
+
+export const EFFECTS = ["grain", "flash", "shake", "vignette", "flashback"] as const;
+export type Effect = (typeof EFFECTS)[number];
+
+/** Phase 4 — storyboard director output. One narrator, no character dialogue. */
+export const ShotSchema = z.object({
+  id: z.string(),
+  /** Verbatim narration for this shot; empty string for a silent beat. */
+  narration: z.string().default(""),
+  /** What the panel shows. */
+  visual: z.string(),
+  characters: z.array(z.string()).default([]),
+  location: z.string().optional(),
+  shotType: z.enum(SHOT_TYPES).catch("medium"),
+  camera: z.enum(CAMERA_PRESETS).catch("slowPushIn"),
+  mood: z.string().default(""),
+  effects: z.array(z.enum(EFFECTS).catch("grain")).default([]),
+  transition: z.enum(["cut", "fade"]).catch("cut"),
+  /** Minimum on-screen seconds (silent beats use this as their duration). */
+  minDuration: z.number().min(0.5).max(20).default(2.5),
+});
+export type Shot = z.infer<typeof ShotSchema>;
+
+export const StoryboardSchema = z.object({ shots: z.array(ShotSchema).min(1) });
+export type Storyboard = z.infer<typeof StoryboardSchema>;
+
+export interface CharacterAsset {
+  id: string;
+  name: string;
+  /** Visual description reused in every prompt featuring this character. */
+  prompt: string;
+  master: string; // relative path inside project
+}
+
+export interface LocationAsset {
+  id: string;
+  name: string;
+  prompt: string;
+  reference: string;
+}
+
+export interface Cast {
+  characters: CharacterAsset[];
+}
+export interface World {
+  locations: LocationAsset[];
+}
+
+export interface NarrationClip {
+  shotId: string;
+  file: string | null;
+  duration: number;
+}
+
+export interface TimelineShot {
+  id: string;
+  start: number;
+  duration: number;
+  image: string;
+  audio: string | null;
+  camera: CameraPreset;
+  effects: Effect[];
+  transition: "cut" | "fade";
+  caption: string;
+}
+
+export interface Timeline {
+  projectId: string;
+  fps: number;
+  width: number;
+  height: number;
+  duration: number;
+  shots: TimelineShot[];
+  music: string | null;
+}

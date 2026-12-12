@@ -1,0 +1,113 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const tmp = mkdtempSync(path.join(os.tmpdir(), "st-fake-"));
+
+function png(color: string, size = "384x672") {
+  const f = path.join(tmp, `${color.replace("#", "")}-${size}.png`);
+  execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", `color=c=${color}:s=${size}`, "-frames:v", "1", f]);
+  return readFileSync(f);
+}
+
+function wav(seconds: number) {
+  const f = path.join(tmp, `tone-${seconds}.wav`);
+  execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", `sine=f=220:d=${seconds}`, "-ar", "24000", f]);
+  return readFileSync(f);
+}
+
+export const SCRIPT = `In 2035, humanity no longer needed to work. At least, that was the promise. Daniel stood outside the factory where his father had worked for thirty years. Today, not a single human was inside.`;
+
+export const BIBLE = {
+  title: "The Last Employee",
+  logline: "A son faces the empty factory that defined his father's life.",
+  genre: "dystopian science fiction",
+  setting: "2035",
+  tone: "melancholic",
+  themes: ["automation", "human dignity"],
+  narrator: { persona: "weary", gender: "male" },
+  characters: [
+    { id: "daniel", name: "Daniel", role: "protagonist", age: 34, personality: "quiet", appearance: "messy dark brown hair, tired deep-set eyes, lean, scar above left eyebrow", outfit: "worn dark industrial jacket" },
+    { id: "father", name: "Father", role: "former worker", age: 64, personality: "proud", appearance: "grey crew cut, broad shoulders, weathered face", outfit: "blue overalls" },
+  ],
+  locations: [
+    { id: "automated_factory", name: "Automated factory", description: "vast concrete factory with robotic arms" },
+    { id: "industrial_city", name: "Industrial city", description: "grey skyline of smokestacks" },
+  ],
+  emotionalArc: ["hope", "nostalgia", "disappointment"],
+};
+
+export const STYLE = {
+  name: "Gritty seinen noir",
+  colorMode: "monochrome+accent",
+  accentColor: "red",
+  lineWork: "heavy brush ink",
+  shading: "dense screentones",
+  lighting: "hard rim light",
+  atmosphere: "oppressive industrial gloom",
+  promptPrefix: "manga panel, seinen noir, heavy blacks, dramatic composition",
+  avoid: "photorealism, text",
+};
+
+export const BOARD = {
+  shots: [
+    { id: "x", narration: "In 2035, humanity no longer needed to work.", visual: "aerial city", characters: [], location: "industrial_city", shotType: "establishing", camera: "slowPushIn", mood: "eerie calm", effects: ["grain"], transition: "fade", minDuration: 2 },
+    { id: "x", narration: "At least, that was the promise.", visual: "propaganda billboard", characters: [], shotType: "insert", camera: "panRight", mood: "unsettling", effects: [], transition: "cut", minDuration: 1.5 },
+    { id: "x", narration: "Daniel stood outside the factory", visual: "Daniel from behind, wind", characters: ["daniel", "ghost"], location: "automated_factory", shotType: "wide", camera: "panUp", mood: "lonely", effects: ["vignette"], transition: "cut", minDuration: 2 },
+    { id: "x", narration: "where his father had worked for thirty years.", visual: "father at the line, years ago", characters: ["father"], location: "automated_factory", shotType: "medium", camera: "slowPullOut", mood: "nostalgic", effects: ["flashback"], transition: "fade", minDuration: 2 },
+    { id: "x", narration: "Today, not a single human was inside.", visual: "robot arms, empty floor", characters: [], location: "automated_factory", shotType: "wide", camera: "impactZoom", mood: "cold", effects: ["flash", "shake"], transition: "cut", minDuration: 2 },
+    { id: "x", narration: "", visual: "extreme close-up of Daniel's eyes", characters: ["daniel"], shotType: "extremeCloseup", camera: "static", mood: "grief", effects: [], transition: "cut", minDuration: 1.5 },
+  ],
+};
+
+export interface Calls {
+  chat: string[];
+  gen: number;
+  edit: number;
+  speech: number;
+}
+
+export function fakeDeepInfra(opts: { failEditOnce?: boolean } = {}) {
+  const calls: Calls = { chat: [], gen: 0, edit: 0, speech: 0 };
+  const imgA = png("#222222");
+  const imgB = png("#bbbbbb");
+  let editFailed = false;
+  const json = (o: unknown, status = 200) =>
+    new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
+
+  const fetchImpl = (async (url: string | URL, init?: RequestInit) => {
+    const u = String(url);
+    if (u.endsWith("/v1/openai/chat/completions")) {
+      const body = JSON.parse(String(init!.body));
+      const sys: string = body.messages[0].content;
+      const role = sys.includes("story analyst") ? "analyst" : sys.includes("art director") ? "art" : "storyboard";
+      calls.chat.push(role);
+      const content = role === "analyst" ? BIBLE : role === "art" ? STYLE : BOARD;
+      // first answer wrapped in a markdown fence to exercise extractJson
+      return json({ choices: [{ message: { content: "```json\n" + JSON.stringify(content) + "\n```" } }] });
+    }
+    if (u.endsWith("/v1/openai/images/generations")) {
+      calls.gen++;
+      return json({ data: [{ b64_json: (calls.gen % 2 ? imgA : imgB).toString("base64") }] });
+    }
+    if (u.endsWith("/v1/images/edits")) {
+      calls.edit++;
+      if (!(init!.body instanceof FormData)) throw new Error("edit must be multipart");
+      if (opts.failEditOnce && !editFailed) {
+        editFailed = true;
+        return json({ detail: "model does not support edits" }, 422);
+      }
+      return json({ data: [{ b64_json: imgB.toString("base64") }] });
+    }
+    if (u.endsWith("/v1/openai/audio/speech")) {
+      calls.speech++;
+      const body = JSON.parse(String(init!.body));
+      const words = String(body.input).split(/\s+/).length;
+      return new Response(new Uint8Array(wav(Math.max(0.5, words * 0.12))), { headers: { "content-type": "audio/wav" } });
+    }
+    return json({ detail: `unexpected ${u}` }, 404);
+  }) as typeof fetch;
+
+  return { fetchImpl, calls };
+}

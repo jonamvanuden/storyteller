@@ -1,0 +1,48 @@
+{
+  "name": "@jonamvanuden/storyteller",
+  "version": "0.1.0",
+  "description": "Script in, narrated manga film out. An autonomous AI film director powered by DeepInfra (LLM, FLUX images, Kokoro narration) and ffmpeg.",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "storyteller": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json --watch",
+    "test": "vitest run",
+    "prepublishOnly": "npm run build",
+    "prepare": "tsc -p tsconfig.json"
+  },
+  "keywords": [
+    "manga",
+    "ai",
+    "film",
+    "storytelling",
+    "deepinfra",
+    "flux",
+    "tts",
+    "ffmpeg"
+  ],
+  "license": "MIT",
+  "dependencies": {
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.8"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jonamvanuden/storyteller.git"
+  }
+}

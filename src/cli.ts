@@ -1,0 +1,131 @@
+#!/usr/bin/env node
+import { parseArgs } from "node:util";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { Production, STAGES, type Stage } from "./pipeline.js";
+import type { StorytellerConfig } from "./config.js";
+
+const HELP = `storyteller — script in, narrated manga film out (DeepInfra + ffmpeg)
+
+Usage
+  storyteller make <script.txt> [-o projects/<name>] [options]   create a project and run everything
+  storyteller run <project> [--from <stage>] [--to <stage>]      resume / re-run stages
+  storyteller shot <project> <n|shot_id> [--voice-too]           redraw one shot, re-edit and re-render
+  storyteller render <project>                                   re-render from timeline.json (no API calls)
+  storyteller status <project>
+
+Stages: ${STAGES.join(" → ")}
+
+Options
+  --style "<look>"         force a manga look, e.g. "black and white manga with red accents"
+  --music <file>           background track (auto-ducked under the narrator)
+  --music-volume <0-1>     default 0.35
+  --voice <id>             Kokoro voice (am_michael, af_heart, bm_george, ...); default auto
+  --speed <n>              narration speed, default 1
+  --landscape | --square   default is vertical 1080x1920
+  --seconds <n>            rough target length for the storyboard
+  --stepped                limited-animation "manga" camera instead of smooth moves
+  --no-captions            don't burn narration captions
+  --concurrency <n>        parallel API calls, default 3
+  --llm <model> --image-model <model> --edit-model <model|none> --tts <model>
+
+Env: DEEPINFRA_API_KEY (required for generation stages)`;
+
+async function main() {
+  const { values: v, positionals } = parseArgs({
+    allowPositionals: true,
+    options: {
+      out: { type: "string", short: "o" },
+      from: { type: "string" },
+      to: { type: "string" },
+      style: { type: "string" },
+      music: { type: "string" },
+      "music-volume": { type: "string" },
+      voice: { type: "string" },
+      speed: { type: "string" },
+      landscape: { type: "boolean" },
+      square: { type: "boolean" },
+      seconds: { type: "string" },
+      stepped: { type: "boolean" },
+      "no-captions": { type: "boolean" },
+      concurrency: { type: "string" },
+      llm: { type: "string" },
+      "image-model": { type: "string" },
+      "edit-model": { type: "string" },
+      tts: { type: "string" },
+      "voice-too": { type: "boolean" },
+      help: { type: "boolean", short: "h" },
+    },
+  });
+  const [cmd, target, extra] = positionals;
+  if (v.help || !cmd || !target) {
+    console.log(HELP);
+    process.exit(cmd ? 1 : 0);
+  }
+
+  const dims = v.landscape ? { width: 1920, height: 1080 } : v.square ? { width: 1080, height: 1080 } : {};
+  const cfg: Partial<StorytellerConfig> = {
+    ...dims,
+    styleHint: v.style ?? null,
+    music: v.music ? path.resolve(v.music) : undefined,
+    musicVolume: num(v["music-volume"]),
+    voice: v.voice,
+    speechSpeed: num(v.speed),
+    targetSeconds: num(v.seconds) ?? null,
+    motion: v.stepped ? "stepped" : undefined,
+    captions: v["no-captions"] ? false : undefined,
+    concurrency: num(v.concurrency),
+    llmModel: v.llm,
+    imageModel: v["image-model"],
+    editModel: v["edit-model"] === "none" ? "" : v["edit-model"],
+    ttsModel: v.tts,
+  };
+  const stage = (s?: string) => {
+    if (s && !STAGES.includes(s as Stage)) throw new Error(`unknown stage "${s}" (${STAGES.join(", ")})`);
+    return s as Stage | undefined;
+  };
+
+  switch (cmd) {
+    case "make": {
+      if (!existsSync(target)) throw new Error(`script not found: ${target}`);
+      const dir = v.out ?? path.join("projects", slug(path.basename(target, path.extname(target))));
+      const prod = existsSync(path.join(dir, "script.txt"))
+        ? new Production(dir, cfg)
+        : await Production.create(dir, readFileSync(target, "utf8"), cfg);
+      const out = await prod.run({ from: stage(v.from), to: stage(v.to) });
+      if (out) console.log(`\nDone: ${out}`);
+      break;
+    }
+    case "run": {
+      const out = await new Production(target, cfg).run({ from: stage(v.from), to: stage(v.to) });
+      if (out) console.log(`\nDone: ${out}`);
+      break;
+    }
+    case "shot": {
+      if (!extra) throw new Error("which shot? e.g. storyteller shot projects/x 14");
+      const out = await new Production(target, cfg).regenerateShot(extra, { narration: v["voice-too"] });
+      if (out) console.log(`\nDone: ${out}`);
+      break;
+    }
+    case "render": {
+      const out = await new Production(target, cfg).run({ from: "render" });
+      if (out) console.log(`\nDone: ${out}`);
+      break;
+    }
+    case "status": {
+      for (const s of await new Production(target, cfg).status()) console.log(`${s.done ? "✓" : "·"} ${s.stage}`);
+      break;
+    }
+    default:
+      console.log(HELP);
+      process.exit(1);
+  }
+}
+
+const num = (s?: string) => (s === undefined ? undefined : Number(s));
+const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "film";
+
+main().catch((e) => {
+  console.error(`✗ ${(e as Error).message}`);
+  process.exit(1);
+});
