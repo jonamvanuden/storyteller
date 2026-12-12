@@ -114,6 +114,7 @@ export function createStudio(opts: StudioOptions) {
       timeline: await read("timeline.json"),
       music: await read("music.json"),
       qa: await readQa(dir),
+      qaSummary: existsSync(path.join(dir, "shots", ".qa", "summary.json")) ? JSON.parse(await fs.readFile(path.join(dir, "shots", ".qa", "summary.json"), "utf8")) : null,
       files,
       job: { running: j.running, task: j.task, error: j.error },
     };

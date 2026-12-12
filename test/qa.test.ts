@@ -68,6 +68,11 @@ describe("continuity supervisor", () => {
     expect(logs.some((l) => l.includes("↻ shot_003: multi_panel"))).toBe(true);
     expect(logs.some((l) => l.includes("✓ shot_003: fixed on attempt 2"))).toBe(true);
     expect(logs.some((l) => l.includes("⚠ shot_002: still off after 3 attempts"))).toBe(true);
+
+    // rejection counts
+    expect(prod.stats.qa).toMatchObject({ panels: 6, passedFirst: 4, rejected: 4, redraws: 3, fixed: 1, belowStandard: ["shot_002"], reasons: { style_mismatch: 3, multi_panel: 1 } });
+    expect(logs).toContain("  🔎 art check: 6 panels checked · 4 passed first time · 4 images rejected · 3 redraws · 1 fixed · 1 kept below standard (shot_002) · reasons: style_mismatch 3, multi_panel 1");
+    expect(JSON.parse(readFileSync(path.join(dir, "shots/.qa/summary.json"), "utf8")).rejected).toBe(4);
   }, 120_000);
 
   it("never blocks the film when the vision model is unavailable", async () => {

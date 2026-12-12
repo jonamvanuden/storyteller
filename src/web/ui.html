@@ -441,7 +441,18 @@ function tabBoard() {
   const info = state.info;
   if (!info.storyboard) { $("#tab").innerHTML = `<div class="empty">The director hasn't storyboarded this yet.</div>`; return; }
   const running = info.job.running;
-  $("#tab").innerHTML = `<div class="shots">${info.storyboard.shots.map((s) => {
+  const qs = info.qaSummary;
+  const qaBar = qs && qs.panels ? `<div class="style" style="margin-bottom:16px;display:flex;gap:28px;flex-wrap:wrap;align-items:baseline">
+      <b>🔎 Art check</b>
+      <span><b style="font-size:20px">${qs.panels}</b> <span class="muted">panels checked</span></span>
+      <span><b style="font-size:20px;color:var(--ok)">${qs.passedFirst}</b> <span class="muted">passed first time</span></span>
+      <span><b style="font-size:20px;color:var(--red2)">${qs.rejected}</b> <span class="muted">images rejected</span></span>
+      <span><b style="font-size:20px">${qs.redraws}</b> <span class="muted">redraws</span></span>
+      ${qs.fixed ? `<span><b style="font-size:20px">${qs.fixed}</b> <span class="muted">fixed</span></span>` : ""}
+      ${qs.belowStandard.length ? `<span class="muted">⚠ kept below standard: ${qs.belowStandard.map(esc).join(", ")}</span>` : ""}
+      ${Object.keys(qs.reasons).length ? `<span class="muted">reasons: ${Object.entries(qs.reasons).map(([k, n]) => `${esc(k)} ${n}`).join(", ")}</span>` : ""}
+    </div>` : "";
+  $("#tab").innerHTML = qaBar + `<div class="shots">${info.storyboard.shots.map((s) => {
     const img = fileUrl(`shots/${s.id}.png`), audio = fileUrl(`audio/${s.id}.wav`);
     const dur = info.timeline?.shots.find((t) => t.id === s.id)?.duration;
     const qa = info.qa?.[s.id];

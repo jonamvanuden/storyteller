@@ -8,7 +8,7 @@ import { directArt } from "./directors/art-director.js";
 import { buildWorld, castCharacters } from "./directors/casting-director.js";
 import { storyboard } from "./directors/storyboard-director.js";
 import { drawPanelWith, type PanelContext } from "./directors/panel-artist.js";
-import { drawSupervisedPanel } from "./directors/continuity-supervisor.js";
+import { drawSupervisedPanel, type QAReport } from "./directors/continuity-supervisor.js";
 import { editTimeline } from "./directors/film-editor.js";
 import { renderTimeline } from "./engine/render.js";
 import { renderWithRemotion } from "./engine/remotion.js";
@@ -68,11 +68,45 @@ const fmtTime = (ms: number) => (ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `$
 const shortModel = (m: string) => m.split("/").pop() ?? m;
 const clip = (s: string, n = 60) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
+export interface QAStats {
+  /** Panels that went through the art check. */
+  panels: number;
+  passedFirst: number;
+  /** Images the art check rejected (every failed attempt counts). */
+  rejected: number;
+  redraws: number;
+  /** Panels that failed at first but passed after a redraw. */
+  fixed: number;
+  /** Panels still off after all redraws (best attempt kept). */
+  belowStandard: string[];
+  /** Panels where the check itself was unavailable. */
+  unchecked: number;
+  reasons: Record<string, number>;
+}
+
 export interface RunStats {
   calls: Record<CallEvent["kind"], number>;
   failed: number;
   cost: number;
   apiMs: number;
+  qa: QAStats;
+}
+
+const emptyQA = (): QAStats => ({ panels: 0, passedFirst: 0, rejected: 0, redraws: 0, fixed: 0, belowStandard: [], unchecked: 0, reasons: {} });
+
+export function qaLine(q: QAStats): string {
+  if (!q.panels) return "";
+  const reasons = Object.entries(q.reasons).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(", ");
+  return [
+    `${q.panels} panels checked`,
+    `${q.passedFirst} passed first time`,
+    `${q.rejected} image${q.rejected === 1 ? "" : "s"} rejected`,
+    `${q.redraws} redraw${q.redraws === 1 ? "" : "s"}`,
+    q.fixed ? `${q.fixed} fixed` : "",
+    q.belowStandard.length ? `${q.belowStandard.length} kept below standard (${q.belowStandard.join(", ")})` : "",
+    q.unchecked ? `${q.unchecked} unchecked (art check unavailable)` : "",
+    reasons ? `reasons: ${reasons}` : "",
+  ].filter(Boolean).join(" · ");
 }
 
 export interface RunOptions {
@@ -89,7 +123,7 @@ export class Production {
   private _di?: DeepInfra;
   private log: (m: string) => void;
   /** API usage of this Production instance. */
-  readonly stats: RunStats = { calls: { llm: 0, vision: 0, image: 0, edit: 0, voice: 0, music: 0 }, failed: 0, cost: 0, apiMs: 0 };
+  readonly stats: RunStats = { calls: { llm: 0, vision: 0, image: 0, edit: 0, voice: 0, music: 0 }, failed: 0, cost: 0, apiMs: 0, qa: emptyQA() };
 
   constructor(
     dir: string,
@@ -144,7 +178,11 @@ export class Production {
     const s = this.stats;
     const calls = (Object.entries(s.calls) as [CallEvent["kind"], number][]).filter(([, n]) => n).map(([k, n]) => `${KIND_ICON[k]} ${n} ${k}`);
     if (!calls.length && !s.failed) return;
+    if (s.qa.panels) this.log(`🔎 ${qaLine(s.qa)}`);
+    const images = s.calls.image + s.calls.edit;
+    const kept = images - s.qa.rejected;
     this.log(`📊 ${calls.join(" · ")}${s.failed ? ` · ✗ ${s.failed} failed` : ""} · API time ${fmtTime(s.apiMs)} · total ${fmtTime(ms)}${s.cost ? ` · reported cost $${s.cost.toFixed(3)} (images not itemised)` : ""}`);
+    if (images) this.log(`🖼 images: ${images} generated · ${s.qa.rejected} rejected by the art check · ${kept} passed or unchecked${s.qa.panels ? ` · rejection rate ${Math.round((100 * s.qa.rejected) / Math.max(1, s.qa.panels + s.qa.redraws))}% of checked images` : ""}`);
   }
 
   static async create(dir: string, script: string, cfg: Partial<StorytellerConfig> = {}, fetchImpl?: FetchLike) {
@@ -200,6 +238,7 @@ export class Production {
     if (!shot) throw new Error(`no shot ${id} (have ${board.shots[0]?.id}..${board.shots.at(-1)?.id})`);
     this.log(`▶ redrawing ${id}`);
     await this.drawShot(shot, await this.panelContext());
+    if (this.cfg.qa) this.log(`  🔎 art check: ${qaLine(this.stats.qa)}`);
     if (opts.narration && this.project.has("narration.json")) {
       const clips = await this.project.readJson<NarrationClip[]>("narration.json");
       const idx = clips.findIndex((c) => c.shotId === id);
@@ -280,12 +319,28 @@ export class Production {
         if (this.cfg.qa) this.log(`  art check on: ${shortModel(this.cfg.qaModel)}, up to ${this.cfg.qaRetries} redraws per panel`);
         let done = 0;
         const todo = board.shots.filter((s) => !p.has(`shots/${s.id}.png`)).length;
+        const before = { ...this.stats.qa, belowStandard: [...this.stats.qa.belowStandard], reasons: { ...this.stats.qa.reasons } };
         await pool(board.shots, this.cfg.concurrency, async (shot) => {
           if (p.has(`shots/${shot.id}.png`)) return;
           this.log(`  ✏ ${shot.id}: ${clip(shot.visual, 90)}`);
           await this.drawShot(shot, ctx);
           this.log(`  ▣ ${shot.id} drawn (${++done}/${todo})`);
         });
+        if (this.cfg.qa) {
+          const q = this.stats.qa;
+          const stage: QAStats = {
+            panels: q.panels - before.panels,
+            passedFirst: q.passedFirst - before.passedFirst,
+            rejected: q.rejected - before.rejected,
+            redraws: q.redraws - before.redraws,
+            fixed: q.fixed - before.fixed,
+            belowStandard: q.belowStandard.slice(before.belowStandard.length),
+            unchecked: q.unchecked - before.unchecked,
+            reasons: Object.fromEntries(Object.entries(q.reasons).map(([k, n]) => [k, n - (before.reasons[k] ?? 0)]).filter(([, n]) => (n as number) > 0)),
+          };
+          this.log(`  🔎 art check: ${qaLine(stage)}`);
+          await p.writeJson("shots/.qa/summary.json", stage);
+        }
         await p.write("shots/.done", new Date().toISOString());
         break;
       }
@@ -360,8 +415,22 @@ export class Production {
 
   /** Draw one panel, through the continuity supervisor when QA is on. */
   private async drawShot(shot: Shot, ctx: PanelContext) {
-    if (this.cfg.qa) await drawSupervisedPanel(ctx, shot);
+    if (this.cfg.qa) this.countQA(await drawSupervisedPanel(ctx, shot));
     else await drawPanelWith(ctx, shot);
+  }
+
+  private countQA(r: QAReport) {
+    const q = this.stats.qa;
+    q.panels++;
+    q.redraws += r.attempts.length - 1;
+    const failed = r.attempts.filter((a) => a.review && !a.review.pass);
+    q.rejected += failed.length;
+    for (const a of failed) for (const i of a.review!.issues.length ? a.review!.issues : ["low_score"]) q.reasons[i] = (q.reasons[i] ?? 0) + 1;
+    const first = r.attempts[0]!;
+    if (!first.review) q.unchecked++;
+    else if (first.review.pass) q.passedFirst++;
+    else if (r.attempts.some((a) => a.review?.pass)) q.fixed++;
+    else q.belowStandard.push(r.shotId);
   }
 
   private async makeMusic(): Promise<MusicInfo> {

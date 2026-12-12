@@ -1,6 +1,6 @@
 {
   "name": "@jonamvanuden/storyteller",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Script in, narrated manga film out. An autonomous AI film director powered by DeepInfra (LLM, FLUX images, Kokoro narration) and ffmpeg.",
   "type": "module",
   "main": "dist/index.js",
