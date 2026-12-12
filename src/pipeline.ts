@@ -1,4 +1,5 @@
-import { promises as fs } from "node:fs";
+import { promises as fs, existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { loadConfig, type StorytellerConfig } from "./config.js";
 import { DeepInfra, type FetchLike } from "./providers/deepinfra.js";
 import { Project } from "./project.js";
@@ -51,7 +52,7 @@ export class Production {
     private fetchImpl?: FetchLike,
     log: (m: string) => void = (m) => console.log(m),
   ) {
-    this.cfg = loadConfig(cfg);
+    this.cfg = loadConfig({ ...readSettings(dir), ...stripUndef(cfg) });
     this.project = new Project(dir);
     this.log = log;
   }
@@ -106,6 +107,7 @@ export class Production {
     if (opts.narration && this.project.has("narration.json")) {
       const clips = await this.project.readJson<NarrationClip[]>("narration.json");
       const idx = clips.findIndex((c) => c.shotId === id);
+      await this.project.remove(`audio/${id}.wav`);
       const clip = await this.narrateShot(shot, await this.bible());
       if (idx >= 0) clips[idx] = clip;
       await this.project.writeJson("narration.json", clips);
@@ -208,6 +210,20 @@ export class Production {
     );
   }
 }
+
+/** Per-project settings (written by the web studio), e.g. style, voice, aspect. */
+export function readSettings(dir: string): Partial<StorytellerConfig> {
+  const f = path.join(dir, "settings.json");
+  if (!existsSync(f)) return {};
+  try {
+    return JSON.parse(readFileSync(f, "utf8")) as Partial<StorytellerConfig>;
+  } catch {
+    return {};
+  }
+}
+
+const stripUndef = <T extends object>(o: T) =>
+  Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
 
 export async function readScript(file: string) {
   return fs.readFile(file, "utf8");

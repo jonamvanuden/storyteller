@@ -15,13 +15,31 @@ script.txt ─▶ analyze ─▶ style ─▶ cast ─▶ world ─▶ storyboar
 ## Install
 
 ```bash
-npm i -g github:jonamvanuden/storyteller     # or: git clone … && npm i && npm run build && npm link
-export DEEPINFRA_API_KEY=...
+git clone https://github.com/jonamvanuden/storyteller.git
+cd storyteller
+npm install && npm run build && npm link
+copy .env.example .env        # macOS/Linux: cp .env.example .env — then put your DEEPINFRA_API_KEY in it
 ```
 
 Needs Node ≥ 20 and `ffmpeg`/`ffprobe` on PATH (with libass for captions).
+The key is read from the shell environment or from a `.env` file in the folder you run it from
+(falling back to the package folder). Shell variables override the file.
 
-## Use
+## Web studio
+
+```bash
+storyteller studio            # opens http://127.0.0.1:4321
+```
+
+- **New film:** paste a script, pick the look, voice, format and motion, then hit *Create & direct*.
+- Live pipeline progress and log while the AI directs.
+- **Storyboard:** every panel with its narration and drawing prompt. Edit either one and hit *Save & redraw* to regenerate just that shot (and re-narrate it if the text changed), then re-edit and re-render.
+- **Cast & World:** character master portraits, locations, art direction and story bible.
+- **Film:** the finished video, with a download link. You can re-run from any stage or re-render only.
+
+Options: `--port`, `--host` (default 127.0.0.1), `--projects <dir>`, `--no-open`, or `STORYTELLER_PORT/HOST/PROJECTS` in `.env`.
+
+## CLI
 
 ```bash
 storyteller make story.txt                         # → projects/story/renders/film.mp4

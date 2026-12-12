@@ -10,17 +10,20 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    ".env.example"
   ],
   "engines": {
     "node": ">=20"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node scripts/embed-ui.mjs && tsc -p tsconfig.json",
     "dev": "tsc -p tsconfig.json --watch",
-    "test": "vitest run",
+    "test": "node scripts/embed-ui.mjs && vitest run",
     "prepublishOnly": "npm run build",
-    "prepare": "tsc -p tsconfig.json"
+    "prepare": "node scripts/embed-ui.mjs && tsc -p tsconfig.json",
+    "embed": "node scripts/embed-ui.mjs",
+    "studio": "node dist/cli.js studio"
   },
   "keywords": [
     "manga",

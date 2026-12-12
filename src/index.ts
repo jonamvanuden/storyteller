@@ -10,3 +10,5 @@ export { drawPanel } from "./directors/panel-artist.js";
 export { editTimeline } from "./directors/film-editor.js";
 export { renderTimeline, zoompan, buildAss } from "./engine/render.js";
 export * from "./types.js";
+export { createStudio, type StudioOptions } from "./web/server.js";
+export { loadEnv, parseEnv } from "./env.js";

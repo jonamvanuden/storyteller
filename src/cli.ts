@@ -4,10 +4,14 @@ import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { Production, STAGES, type Stage } from "./pipeline.js";
 import type { StorytellerConfig } from "./config.js";
+import { loadEnv } from "./env.js";
+
+const envFile = loadEnv();
 
 const HELP = `storyteller — script in, narrated manga film out (DeepInfra + ffmpeg)
 
 Usage
+  storyteller studio [--port 4321] [--projects ./projects]       web studio in your browser (--no-open)
   storyteller make <script.txt> [-o projects/<name>] [options]   create a project and run everything
   storyteller run <project> [--from <stage>] [--to <stage>]      resume / re-run stages
   storyteller shot <project> <n|shot_id> [--voice-too]           redraw one shot, re-edit and re-render
@@ -29,7 +33,8 @@ Options
   --concurrency <n>        parallel API calls, default 3
   --llm <model> --image-model <model> --edit-model <model|none> --tts <model>
 
-Env: DEEPINFRA_API_KEY (required for generation stages)`;
+Env: DEEPINFRA_API_KEY (required for generation stages), read from the shell or a .env file
+     in the current folder (see .env.example).`;
 
 async function main() {
   const { values: v, positionals } = parseArgs({
@@ -54,10 +59,15 @@ async function main() {
       "edit-model": { type: "string" },
       tts: { type: "string" },
       "voice-too": { type: "boolean" },
+      port: { type: "string" },
+      host: { type: "string" },
+      projects: { type: "string" },
+      "no-open": { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
   });
   const [cmd, target, extra] = positionals;
+  if (cmd === "studio") return studio(v);
   if (v.help || !cmd || !target) {
     console.log(HELP);
     process.exit(cmd ? 1 : 0);
@@ -120,6 +130,28 @@ async function main() {
       console.log(HELP);
       process.exit(1);
   }
+}
+
+async function studio(v: { port?: string; host?: string; projects?: string; "no-open"?: boolean }) {
+  const { createStudio } = await import("./web/server.js");
+  const s = createStudio({
+    projectsDir: v.projects ?? process.env.STORYTELLER_PROJECTS ?? "projects",
+    port: Number(v.port ?? process.env.STORYTELLER_PORT ?? 4321),
+    host: v.host ?? process.env.STORYTELLER_HOST ?? "127.0.0.1",
+  });
+  const url = await s.listen();
+  console.log(`Storyteller Studio → ${url}`);
+  console.log(envFile ? `  env: ${envFile}` : "  env: no .env found (copy .env.example to .env)");
+  if (!process.env.DEEPINFRA_API_KEY && !process.env.DEEPINFRA_TOKEN) console.log("  ⚠ DEEPINFRA_API_KEY is not set");
+  if (!v["no-open"]) openBrowser(url);
+}
+
+function openBrowser(url: string) {
+  const cmd = process.platform === "win32" ? "cmd" : process.platform === "darwin" ? "open" : "xdg-open";
+  const args = process.platform === "win32" ? ["/c", "start", "", url] : [url];
+  import("node:child_process")
+    .then(({ spawn }) => spawn(cmd, args, { stdio: "ignore", detached: true }).on("error", () => {}).unref())
+    .catch(() => {});
 }
 
 const num = (s?: string) => (s === undefined ? undefined : Number(s));
