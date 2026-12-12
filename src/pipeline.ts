@@ -7,7 +7,8 @@ import { analyzeStory } from "./directors/story-analyst.js";
 import { directArt } from "./directors/art-director.js";
 import { buildWorld, castCharacters } from "./directors/casting-director.js";
 import { storyboard } from "./directors/storyboard-director.js";
-import { drawPanel } from "./directors/panel-artist.js";
+import { drawPanelWith, type PanelContext } from "./directors/panel-artist.js";
+import { drawSupervisedPanel } from "./directors/continuity-supervisor.js";
 import { editTimeline } from "./directors/film-editor.js";
 import { renderTimeline } from "./engine/render.js";
 import { renderWithRemotion } from "./engine/remotion.js";
@@ -121,7 +122,7 @@ export class Production {
     const shot = board.shots.find((s) => s.id === id);
     if (!shot) throw new Error(`no shot ${id} (have ${board.shots[0]?.id}..${board.shots.at(-1)?.id})`);
     this.log(`▶ redrawing ${id}`);
-    await drawPanel(this.di, this.project, shot, await this.style(), await this.cast(), await this.world(), this.cfg, this.log);
+    await this.drawShot(shot, await this.panelContext());
     if (opts.narration && this.project.has("narration.json")) {
       const clips = await this.project.readJson<NarrationClip[]>("narration.json");
       const idx = clips.findIndex((c) => c.shotId === id);
@@ -165,11 +166,12 @@ export class Production {
       }
       case "panels": {
         const board = await p.readJson<Storyboard>("storyboard.json");
-        const [style, cast, world] = [await this.style(), await this.cast(), await this.world()];
+        const ctx = await this.panelContext();
+        if (this.cfg.qa) this.log(`  continuity supervisor on (${this.cfg.qaModel}, up to ${this.cfg.qaRetries} redraws)`);
         await pool(board.shots, this.cfg.concurrency, async (shot) => {
           if (p.has(`shots/${shot.id}.png`)) return;
           this.log(`  drawing ${shot.id}: ${shot.visual.slice(0, 70)}`);
-          await drawPanel(this.di, p, shot, style, cast, world, this.cfg, this.log);
+          await this.drawShot(shot, ctx);
         });
         await p.write("shots/.done", new Date().toISOString());
         break;
@@ -228,6 +230,16 @@ export class Production {
         break;
       }
     }
+  }
+
+  private async panelContext(): Promise<PanelContext> {
+    return { di: this.di, project: this.project, style: await this.style(), cast: await this.cast(), world: await this.world(), cfg: this.cfg, log: this.log };
+  }
+
+  /** Draw one panel, through the continuity supervisor when QA is on. */
+  private async drawShot(shot: Shot, ctx: PanelContext) {
+    if (this.cfg.qa) await drawSupervisedPanel(ctx, shot);
+    else await drawPanelWith(ctx, shot);
   }
 
   private async makeMusic(): Promise<MusicInfo> {

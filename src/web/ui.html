@@ -72,6 +72,8 @@
   .shot .img.none { display: flex; align-items: center; justify-content: center; color: var(--dim); font-size: 12px; cursor: default;
     background: repeating-linear-gradient(45deg, #111 0 8px, #151518 8px 16px); }
   .shot .tag { position: absolute; top: 8px; left: 8px; background: rgba(0,0,0,.75); padding: 2px 7px; font: 11px var(--mono); }
+  .shot .qa { position: absolute; top: 8px; right: 8px; padding: 2px 7px; font: 11px var(--mono); background: rgba(0,0,0,.8); border: 1px solid var(--ok); color: var(--ok); }
+  .shot .qa.bad { border-color: var(--red); color: var(--red2); }
   .shot .body { padding: 10px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
   .shot .meta { font: 11px var(--mono); color: var(--dim); }
   .shot textarea { font-size: 12.5px; min-height: 54px; padding: 6px 8px; }
@@ -172,6 +174,7 @@ function settingsForm(s = {}) {
       <option value="remotion" ${(s.engine || "remotion") === "remotion" ? "selected" : ""}>Remotion: dynamic manga FX</option>
       <option value="ffmpeg" ${s.engine === "ffmpeg" ? "selected" : ""}>ffmpeg: fast and simple</option></select></div>
     <div><label class="check"><input type="checkbox" id="sTitle" ${s.titleCard === false ? "" : "checked"}> Title stamp</label></div>
+    <div><label class="check"><input type="checkbox" id="sQa" ${s.qa === false ? "" : "checked"}> AI art check + redraw</label></div>
     <div><label class="check"><input type="checkbox" id="sStepped" ${s.motion === "stepped" ? "checked" : ""}> Stepped motion (ffmpeg)</label></div>
     <div><label class="check"><input type="checkbox" id="sCaptions" ${s.captions === false ? "" : "checked"}> Burn captions</label></div>
     <div><label>Background music</label><select id="sMusic" onchange="musicModeChanged()">
@@ -211,6 +214,7 @@ function readSettings() {
     captions: $("#sCaptions").checked,
     engine: $("#sEngine").value,
     titleCard: $("#sTitle").checked,
+    qa: $("#sQa").checked,
     musicMode: $("#sMusic").value,
     musicHint: $("#sMusicHint").value.trim(),
     musicVolume: Number($("#sMusicVol").value),
@@ -329,9 +333,11 @@ function tabBoard() {
   $("#tab").innerHTML = `<div class="shots">${info.storyboard.shots.map((s) => {
     const img = fileUrl(`shots/${s.id}.png`), audio = fileUrl(`audio/${s.id}.wav`);
     const dur = info.timeline?.shots.find((t) => t.id === s.id)?.duration;
+    const qa = info.qa?.[s.id];
+    const qaTag = qa ? `<span class="qa ${qa.passed ? "" : "bad"}" title="${esc((qa.issues.join(", ") + " " + qa.notes).trim())}">${qa.passed ? "✓" : "⚠"} QA ${qa.score ?? "?"}/10${qa.attempts > 1 ? ` · ${qa.attempts} tries` : ""}</span>` : "";
     return `<div class="shot">
       <div class="img ${img ? "" : "none"}" ${img ? `style="background-image:url('${img}')" onclick="zoom('${img}')"` : ""}>
-        ${img ? "" : running ? '<span class="pulse">drawing…</span>' : "not drawn"}<span class="tag">${s.id.replace("shot_", "#")}${dur ? ` · ${dur.toFixed(1)}s` : ""}</span></div>
+        ${img ? "" : running ? '<span class="pulse">drawing…</span>' : "not drawn"}<span class="tag">${s.id.replace("shot_", "#")}${dur ? ` · ${dur.toFixed(1)}s` : ""}</span>${qaTag}</div>
       <div class="body">
         <div class="meta">${esc(s.shotType)} · ${esc(s.camera)}${s.effects.length ? " · " + s.effects.join(", ") : ""}${s.transition === "fade" ? " · fade" : ""}${s.characters.length ? "<br>👤 " + s.characters.join(", ") : ""}</div>
         <div><label>Narration</label><textarea class="narr" id="n_${s.id}" placeholder="(silent beat)">${esc(s.narration)}</textarea></div>

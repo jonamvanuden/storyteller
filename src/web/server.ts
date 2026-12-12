@@ -25,7 +25,7 @@ interface Job {
   listeners: Set<http.ServerResponse>;
 }
 
-const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard"] as const;
+const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa"] as const;
 const MUSIC_KEYS = ["musicMode", "musicHint", "music"] as const;
 const AUDIO_EXT = [".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"];
 
@@ -111,6 +111,7 @@ export function createStudio(opts: StudioOptions) {
       storyboard: await read("storyboard.json"),
       timeline: await read("timeline.json"),
       music: await read("music.json"),
+      qa: await readQa(dir),
       files,
       job: { running: j.running, task: j.task, error: j.error },
     };
@@ -341,7 +342,25 @@ function pickSettings(input: unknown): Partial<StorytellerConfig> {
   if (out.musicMode !== undefined && !["ai", "file", "none"].includes(String(out.musicMode))) delete out.musicMode;
   if (out.engine !== undefined && !["remotion", "ffmpeg"].includes(String(out.engine))) delete out.engine;
   if (out.titleCard !== undefined) out.titleCard = Boolean(out.titleCard);
+  if (out.qa !== undefined) out.qa = Boolean(out.qa);
   return out as Partial<StorytellerConfig>;
+}
+
+async function readQa(dir: string) {
+  const qaDir = path.join(dir, "shots", ".qa");
+  const out: Record<string, unknown> = {};
+  if (!existsSync(qaDir)) return out;
+  for (const f of await fs.readdir(qaDir)) {
+    if (!f.endsWith(".json")) continue;
+    try {
+      const r = JSON.parse(await fs.readFile(path.join(qaDir, f), "utf8")) as { shotId: string; passed: boolean; score: number | null; chosen: number; attempts: { review: { issues: string[]; notes: string } | null }[] };
+      const chosen = r.attempts[r.chosen - 1]?.review;
+      out[r.shotId] = { passed: r.passed, score: r.score, attempts: r.attempts.length, issues: chosen?.issues ?? [], notes: chosen?.notes ?? "" };
+    } catch {
+      /* ignore broken report */
+    }
+  }
+  return out;
 }
 
 async function listFiles(dir: string) {

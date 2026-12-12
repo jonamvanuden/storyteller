@@ -22,6 +22,13 @@ export interface StorytellerConfig {
   /** "smooth" camera or "stepped" limited-animation manga feel. */
   motion: "smooth" | "stepped";
   captions: boolean;
+  /** Continuity supervisor: a vision model checks every panel and triggers redraws. */
+  qa: boolean;
+  qaModel: string;
+  /** Extra drawing attempts per panel when the check fails. */
+  qaRetries: number;
+  /** Minimum score (0-10) to accept a panel. */
+  qaThreshold: number;
   /** "remotion" (dynamic, default) or "ffmpeg" (fast, simple). Remotion falls back to ffmpeg on error. */
   engine: "remotion" | "ffmpeg";
   /** Big title stamp at the start (remotion engine). */
@@ -62,6 +69,10 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     concurrency: 3,
     motion: "smooth",
     captions: true,
+    qa: env.STORYTELLER_QA !== "0",
+    qaModel: env.STORYTELLER_QA_MODEL ?? "Qwen/Qwen3-VL-235B-A22B-Instruct",
+    qaRetries: Number(env.STORYTELLER_QA_RETRIES ?? 2),
+    qaThreshold: 7,
     engine: (env.STORYTELLER_ENGINE as "remotion" | "ffmpeg") ?? "remotion",
     titleCard: true,
     browser: env.STORYTELLER_BROWSER ?? null,

@@ -9,7 +9,9 @@ Rules:
 - Invent concrete, drawable visual identities for every recurring character, even if the script gives none.
   "appearance" must be specific (age look, hair, eyes, build, one distinguishing feature). "outfit" is their default clothing.
 - Character and location ids are lowercase snake_case and stable (e.g. "daniel", "automated_factory").
-- Include only characters that appear on screen more than once or matter to the story; include every distinct location.
+- Cast EVERY person who will be visibly drawn, including people only seen in a photo, memory or flashback
+  (e.g. a grandfather in an old picture) and their younger/older versions if the story shows them. Uncast people
+  get drawn without a reference and break the film's visual consistency. Include every distinct location.
 - narrator.gender: pick the voice that fits the story's tone.
 
 JSON shape:

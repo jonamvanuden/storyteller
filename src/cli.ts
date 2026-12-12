@@ -34,6 +34,8 @@ Options
   --no-title               no title stamp at the start
   --stepped                limited-animation "manga" camera (ffmpeg engine)
   --no-captions            don't burn narration captions
+  --no-qa                  skip the continuity supervisor (vision check + redraw of off-style panels)
+  --qa-retries <n>         redraws per failed panel, default 2
   --concurrency <n>        parallel API calls, default 3
   --llm <model> --image-model <model> --edit-model <model|none> --tts <model> --music-model <model>
 
@@ -61,6 +63,8 @@ async function main() {
       engine: { type: "string" },
       "no-title": { type: "boolean" },
       "no-captions": { type: "boolean" },
+      "no-qa": { type: "boolean" },
+      "qa-retries": { type: "string" },
       concurrency: { type: "string" },
       llm: { type: "string" },
       "image-model": { type: "string" },
@@ -97,6 +101,8 @@ async function main() {
     engine: v.engine === "ffmpeg" || v.engine === "remotion" ? v.engine : undefined,
     titleCard: v["no-title"] ? false : undefined,
     captions: v["no-captions"] ? false : undefined,
+    qa: v["no-qa"] ? false : undefined,
+    qaRetries: num(v["qa-retries"]),
     concurrency: num(v.concurrency),
     llmModel: v.llm,
     imageModel: v["image-model"],

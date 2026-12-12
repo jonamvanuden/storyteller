@@ -71,7 +71,7 @@ Options: `--landscape`/`--square` (default vertical 1080×1920), `--seconds 60` 
 | cast | Casting director: one master portrait per recurring character | `characters/<id>/master.png`, `cast.json` |
 | world | World builder: one background reference per location | `locations/<id>.png`, `world.json` |
 | storyboard | Director: splits the script verbatim into shots and adds silent beats, shot types, camera, effects, transitions | `storyboard.json` |
-| panels | Panel artist: stacks the characters' masters (plus the location) into a model sheet and draws the panel from it, so faces stay consistent | `shots/shot_NNN.png` |
+| panels | Panel artist: stacks the characters' masters (plus the location) into a model sheet and draws the panel from it, so faces stay consistent. **Continuity supervisor:** a vision model (Qwen3-VL) checks each panel against the references for style mismatch, multi-panel pages, wrong or duplicated characters and photorealism. If a panel fails, the reviewer's fix goes into the prompt and it's redrawn with a better strategy (single reference, or style reference), up to 2 times; the best attempt is kept | `shots/shot_NNN.png`, `shots/.qa/` |
 | narrate | The single narrator (Kokoro TTS), one clip per shot | `audio/shot_NNN.wav`, `narration.json` |
 | timeline | Film editor: timing from **real** audio durations, plus an editing pass that guarantees motion (no static narrated shots, no repeated camera), varies transitions, and adds manga texture, story atmosphere (rain/dust), flashback and shock treatment | `timeline.json` |
 | music | Music director writes an instrumental score brief from the story's arc → ACE-Step generates it. Or uses your own track, or none | `music.json`, `audio/music.*` |
@@ -94,6 +94,7 @@ Camera and FX changes are free to re-apply: `storyteller run <project> --from ti
 | `STORYTELLER_EDIT_MODEL` | `black-forest-labs/FLUX.1-Kontext-dev` (empty = text-to-image only) |
 | `STORYTELLER_TTS_MODEL` | `hexgrad/Kokoro-82M` |
 | `STORYTELLER_MUSIC_MODEL` | `ACE-Step/acestep-v15-xl-sft` |
+| `STORYTELLER_QA_MODEL` | `Qwen/Qwen3-VL-235B-A22B-Instruct` (`STORYTELLER_QA=0` or `--no-qa` to disable) |
 | `STORYTELLER_VOICE` | `auto` (male `am_michael` / female `af_heart`, chosen from the story) |
 
 If a reference-guided edit fails (e.g. the model doesn't support `images/edits`), that panel falls back to

@@ -1,0 +1,151 @@
+import { promises as fs } from "node:fs";
+import { z } from "zod";
+import { thumbnailJpeg } from "../engine/ffmpeg.js";
+import { colorClause } from "../prompts.js";
+import type { PanelMode } from "../prompts.js";
+import type { Shot } from "../types.js";
+import { drawPanelWith, shotCast, styleAnchor, type PanelContext } from "./panel-artist.js";
+
+export const ISSUE_CODES = [
+  "style_mismatch",
+  "photorealistic",
+  "multi_panel",
+  "duplicate_character",
+  "wrong_character",
+  "text_artifacts",
+  "wrong_content",
+  "anatomy",
+] as const;
+export type IssueCode = (typeof ISSUE_CODES)[number];
+
+/** Problems that always fail a panel, whatever the score. */
+const HARD: IssueCode[] = ["style_mismatch", "photorealistic", "multi_panel", "duplicate_character", "wrong_character"];
+
+export const ReviewSchema = z.object({
+  score: z.coerce.number().min(0).max(10),
+  issues: z.array(z.string()).default([]),
+  notes: z.string().default(""),
+  fix: z.string().default(""),
+});
+export type Review = z.infer<typeof ReviewSchema> & { pass: boolean; hard: IssueCode[] };
+
+export interface Attempt {
+  attempt: number;
+  mode: PanelMode;
+  file: string;
+  fix?: string;
+  review: Review | null;
+  error?: string;
+}
+
+export interface QAReport {
+  shotId: string;
+  passed: boolean;
+  chosen: number;
+  score: number | null;
+  attempts: Attempt[];
+}
+
+const SYSTEM = `You are the continuity supervisor of a manga film. You compare a CANDIDATE panel with the film's
+REFERENCE images (approved art style and character designs) and decide if it can go into the film.
+
+Check, strictly:
+1. ART STYLE: same line work, inking, screentones/shading and colour treatment as the references. A different
+   rendering style (painterly, photographic, 3D, different colouring, much more detailed or realistic faces) is "style_mismatch"
+   ("photorealistic" if it looks like a photo or 3D render).
+2. LAYOUT: it must be ONE single full-bleed image. A comic page with several panels, inset panels, borders,
+   gutters or a split screen is "multi_panel".
+3. CHARACTERS: each named character must match their reference (face, hair, outfit, age) → else "wrong_character";
+   the same character drawn twice → "duplicate_character".
+4. Speech bubbles, captions, watermarks or signatures → "text_artifacts" (in-world signs are fine).
+5. It should show what the shot description asks → else "wrong_content". Broken hands/limbs → "anatomy".
+
+score: 0-10 overall usability (10 = perfect match, 7 = acceptable).
+issues: list of codes from: ${ISSUE_CODES.join(", ")}.
+fix: one or two concrete sentences to ADD to the image prompt that would correct the problems
+(e.g. "Draw in flat black ink with grey screentone shading like the references, no painterly rendering.").
+
+JSON shape: {"score":number,"issues":string[],"notes":string,"fix":string}`;
+
+export async function reviewPanel(ctx: PanelContext, shot: Shot, file: string): Promise<Review> {
+  const { di, project, style, cast, world, cfg } = ctx;
+  const { chars, loc } = shotCast(shot, cast, world);
+  const refs: { label: string; file: string }[] = chars.slice(0, 3).map((c) => ({ label: `REFERENCE — character "${c.name}" (approved design and art style):`, file: c.master }));
+  const anchor = styleAnchor(cast, world, chars[0]);
+  if (!refs.length && anchor) refs.push({ label: "REFERENCE — approved art style of this film (content is irrelevant, judge only the style):", file: anchor });
+  if (loc && refs.length < 4) refs.push({ label: `REFERENCE — location "${loc.name}":`, file: loc.reference });
+
+  const parts: Parameters<typeof di.visionJSON>[1] = [
+    `SHOT ${shot.id} (${shot.shotType}). Description: ${shot.visual}`,
+    `Film style: ${style.name}; ${colorClause(style)}; ${style.lineWork}; ${style.shading}.`,
+    `Characters that should appear: ${chars.map((c) => c.prompt).join(" | ") || "none named"}`,
+  ];
+  for (const r of refs) parts.push({ label: r.label, image: await thumbnailJpeg(project.p(r.file), 512) });
+  parts.push({ label: "CANDIDATE panel to judge:", image: await thumbnailJpeg(file, 768) });
+
+  const raw = await di.visionJSON(SYSTEM, parts, ReviewSchema, { model: cfg.qaModel });
+  const issues = raw.issues.map((i) => i.trim().toLowerCase().replace(/[\s-]+/g, "_"));
+  const hard = issues.filter((i): i is IssueCode => (HARD as string[]).includes(i));
+  return { ...raw, issues, hard, pass: raw.score >= cfg.qaThreshold && hard.length === 0 };
+}
+
+/** Pick the next drawing strategy from what went wrong. */
+export function nextMode(prev: PanelMode, issues: string[], hasChars: boolean): PanelMode {
+  if (issues.includes("multi_panel") || issues.includes("duplicate_character")) return hasChars ? "single-ref" : "text";
+  if (issues.includes("style_mismatch") || issues.includes("photorealistic")) return "style-ref";
+  if (issues.includes("wrong_character")) return hasChars ? "single-ref" : prev;
+  return prev;
+}
+
+/**
+ * Draw → review → (rewrite prompt, change strategy, redraw) until it passes or retries run out.
+ * The best-scoring attempt becomes shots/<id>.png; the report goes to shots/.qa/<id>.json.
+ */
+export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot): Promise<QAReport> {
+  const { project, cfg, log } = ctx;
+  const { chars } = shotCast(shot, ctx.cast, ctx.world);
+  const attempts: Attempt[] = [];
+  let mode: PanelMode | undefined;
+  let fix: string | undefined;
+
+  for (let n = 0; n <= cfg.qaRetries; n++) {
+    const out = `shots/.qa/${shot.id}-a${n + 1}.png`;
+    const drawn = await drawPanelWith(ctx, shot, { mode, fix, out });
+    const a: Attempt = { attempt: n + 1, mode: drawn.mode, file: out, fix, review: null };
+    try {
+      a.review = await reviewPanel(ctx, shot, project.p(out));
+    } catch (e) {
+      a.error = (e as Error).message.slice(0, 200);
+      log(`  ⚠ ${shot.id}: QA check unavailable (${a.error}); keeping panel`);
+      attempts.push(a);
+      break;
+    }
+    attempts.push(a);
+    const r = a.review;
+    if (r.pass) {
+      if (n > 0) log(`  ✓ ${shot.id}: fixed on attempt ${n + 1} (score ${r.score})`);
+      break;
+    }
+    if (n === cfg.qaRetries) {
+      log(`  ⚠ ${shot.id}: still off after ${n + 1} attempts (${r.issues.join(", ") || `score ${r.score}`}); keeping the best one`);
+      break;
+    }
+    mode = nextMode(drawn.mode, r.issues, chars.length > 0);
+    fix = [r.fix, r.issues.includes("multi_panel") ? "Exactly ONE image, no panels, no borders, no page layout." : ""].filter(Boolean).join(" ");
+    log(`  ↻ ${shot.id}: ${r.issues.join(", ") || "low score"} (score ${r.score}) → redrawing (${mode})`);
+  }
+
+  const best = attempts.reduce((b, a) => (score(a) > score(b) ? a : b), attempts[0]!);
+  await fs.copyFile(project.p(best.file), project.p(`shots/${shot.id}.png`));
+  const report: QAReport = {
+    shotId: shot.id,
+    passed: Boolean(best.review?.pass) || (attempts.length === 1 && !!best.error),
+    chosen: best.attempt,
+    score: best.review?.score ?? null,
+    attempts,
+  };
+  await project.writeJson(`shots/.qa/${shot.id}.json`, report);
+  return report;
+}
+
+const score = (a: Attempt) => (a.review ? a.review.score - (a.review.hard.length ? 5 : 0) : -1);

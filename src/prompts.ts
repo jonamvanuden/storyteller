@@ -36,13 +36,20 @@ export function locationPrompt(style: Style, l: StoryBible["locations"][number])
   return `${styleClause(style)}. Background art, wide environment establishing view, no people. ${l.name}: ${l.description}. Avoid: ${style.avoid}, characters.`;
 }
 
+/** Every story panel is one image, never a comic page. */
+export const SINGLE_PANEL = "one single full-bleed illustration filling the whole frame, one continuous scene, no panel borders, no comic page layout, no gutters, no split screen, no inset panels";
+
+export type PanelMode = "sheet" | "single-ref" | "style-ref" | "text";
+
 export function panelPrompt(
   style: Style,
   shot: Shot,
   chars: CharacterAsset[],
   loc: LocationAsset | undefined,
-  withReference: boolean,
+  mode: PanelMode | boolean,
+  fix?: string,
 ) {
+  const m: PanelMode = mode === true ? "sheet" : mode === false ? "text" : mode;
   const parts = [
     styleClause(style),
     `${SHOT_WORDS[shot.shotType]}`,
@@ -51,9 +58,18 @@ export function panelPrompt(
     shot.effects.includes("flashback") ? "soft hazy flashback, lighter screentones, faded edges" : "",
     chars.length ? `featuring ${chars.map((c) => c.prompt).join("; ")}` : "no people unless described",
     loc ? `setting: ${loc.prompt}` : "",
+    SINGLE_PANEL,
+    fix ? `IMPORTANT: ${fix}` : "",
   ];
   const body = parts.filter(Boolean).join(". ");
-  if (!withReference) return `${body}. Avoid: ${style.avoid}.`;
-  const order = [...chars.map((c) => c.name), ...(loc ? [`the ${loc.name}`] : [])];
-  return `The reference image is a model sheet showing, left to right: ${order.join(", ")}. Keep their faces, hair, outfits and the art style exactly consistent with the sheet, but draw a completely NEW single manga panel (do not copy the sheet layout): ${body}. Avoid: ${style.avoid}.`;
+  const avoid = `Avoid: ${style.avoid}, multiple panels, page layout, white borders.`;
+  if (m === "text") return `${body}. ${avoid}`;
+  if (m === "style-ref")
+    return `Use the reference image ONLY for its art style (line work, inking, screentones, colour treatment). Do not copy its content or composition. Draw this new scene in exactly that style: ${body}. ${avoid}`;
+  const order = m === "single-ref" ? chars.slice(0, 1).map((c) => c.name) : [...chars.map((c) => c.name), ...(loc ? [`the ${loc.name}`] : [])];
+  const intro =
+    order.length === 1
+      ? `The reference image shows ${order[0]}. Keep their face, hair, outfit and the art style exactly consistent with it`
+      : `The reference image is a model sheet showing, left to right: ${order.join(", ")}. Keep their faces, hair, outfits and the art style exactly consistent with the sheet, and draw each character only once`;
+  return `${intro}, but draw a completely NEW single manga panel (do not copy the reference layout): ${body}. ${avoid}`;
 }

@@ -68,12 +68,18 @@ export interface Calls {
   speech: number;
   music: number;
   musicBodies: any[];
+  vision: { shot: string; images: number; model: string }[];
+  prompts: { kind: "gen" | "edit"; prompt: string }[];
 }
+
+/** Scripted reviewer: per shot, a queue of reviews; anything else passes with 9. */
+export type ReviewScript = Record<string, { score: number; issues: string[]; fix?: string }[]>;
 
 export const SCORE = { prompt: "dark ambient, low strings, sparse piano, 70 bpm, rain texture, instrumental, no vocals, cinematic underscore", mood: "melancholic", bpm: 70 };
 
-export function fakeDeepInfra(opts: { failEditOnce?: boolean; musicRejectsFullBody?: boolean } = {}) {
-  const calls: Calls = { chat: [], gen: 0, edit: 0, speech: 0, music: 0, musicBodies: [] };
+export function fakeDeepInfra(opts: { failEditOnce?: boolean; musicRejectsFullBody?: boolean; reviews?: ReviewScript; visionDown?: boolean } = {}) {
+  const calls: Calls = { chat: [], gen: 0, edit: 0, speech: 0, music: 0, musicBodies: [], vision: [], prompts: [] };
+  const queues: ReviewScript = JSON.parse(JSON.stringify(opts.reviews ?? {}));
   const imgA = png("#222222");
   const imgB = png("#bbbbbb");
   let editFailed = false;
@@ -84,6 +90,14 @@ export function fakeDeepInfra(opts: { failEditOnce?: boolean; musicRejectsFullBo
     const u = String(url);
     if (u.endsWith("/v1/openai/chat/completions")) {
       const body = JSON.parse(String(init!.body));
+      if (Array.isArray(body.messages[1]?.content)) {
+        if (opts.visionDown) return json({ detail: "model not found" }, 404);
+        const parts = body.messages[1].content as any[];
+        const shot = String(parts.find((p) => p.type === "text")?.text ?? "").match(/SHOT (shot_\d+)/)?.[1] ?? "?";
+        calls.vision.push({ shot, images: parts.filter((p) => p.type === "image_url").length, model: body.model });
+        const r = queues[shot]?.shift() ?? { score: 9, issues: [] };
+        return json({ choices: [{ message: { content: JSON.stringify({ notes: "", fix: "", ...r }) } }] });
+      }
       const sys: string = body.messages[0].content;
       const role = sys.includes("music director") ? "music" : sys.includes("story analyst") ? "analyst" : sys.includes("art director") ? "art" : "storyboard";
       calls.chat.push(role);
@@ -93,11 +107,13 @@ export function fakeDeepInfra(opts: { failEditOnce?: boolean; musicRejectsFullBo
     }
     if (u.endsWith("/v1/openai/images/generations")) {
       calls.gen++;
+      calls.prompts.push({ kind: "gen", prompt: JSON.parse(String(init!.body)).prompt });
       return json({ data: [{ b64_json: (calls.gen % 2 ? imgA : imgB).toString("base64") }] });
     }
     if (u.endsWith("/v1/images/edits")) {
       calls.edit++;
       if (!(init!.body instanceof FormData)) throw new Error("edit must be multipart");
+      calls.prompts.push({ kind: "edit", prompt: String(init!.body.get("prompt")) });
       if (opts.failEditOnce && !editFailed) {
         editFailed = true;
         return json({ detail: "model does not support edits" }, 422);

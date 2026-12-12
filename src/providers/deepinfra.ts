@@ -13,9 +13,11 @@ export class DeepInfraError extends Error {
   }
 }
 
+export type ContentPart = { type: "text"; text: string } | { type: "image_url"; image_url: { url: string } };
+
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
-  content: string;
+  content: string | ContentPart[];
 }
 
 /**
@@ -62,12 +64,12 @@ export class DeepInfra {
     throw lastErr;
   }
 
-  async chat(messages: ChatMessage[], opts: { json?: boolean; temperature?: number; maxTokens?: number } = {}) {
+  async chat(messages: ChatMessage[], opts: { json?: boolean; temperature?: number; maxTokens?: number; model?: string } = {}) {
     const res = await this.request("/v1/openai/chat/completions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        model: this.cfg.llmModel,
+        model: opts.model ?? this.cfg.llmModel,
         messages,
         temperature: opts.temperature ?? 0.7,
         max_tokens: opts.maxTokens ?? 8000,
@@ -104,6 +106,40 @@ export class DeepInfra {
       messages.push({ role: "user", content: `That JSON was invalid (${lastError}). Return the corrected full JSON object.` });
     }
     throw new Error(`LLM did not return valid JSON after ${attempts} attempts: ${lastError}`);
+  }
+
+  /** Vision model that must answer JSON matching `schema`. Images are JPEG/PNG bytes, labelled in order. */
+  async visionJSON<T extends z.ZodTypeAny>(
+    system: string,
+    parts: (string | { label: string; image: Buffer; mime?: string })[],
+    schema: T,
+    opts: { model?: string; attempts?: number } = {},
+  ): Promise<z.infer<T>> {
+    const content: ContentPart[] = [];
+    for (const p of parts) {
+      if (typeof p === "string") content.push({ type: "text", text: p });
+      else {
+        content.push({ type: "text", text: p.label });
+        content.push({ type: "image_url", image_url: { url: `data:${p.mime ?? "image/jpeg"};base64,${p.image.toString("base64")}` } });
+      }
+    }
+    const messages: ChatMessage[] = [
+      { role: "system", content: system + "\n\nRespond with a single JSON object only. No markdown, no commentary." },
+      { role: "user", content },
+    ];
+    let lastError = "";
+    for (let i = 0; i < (opts.attempts ?? 2); i++) {
+      const raw = await this.chat(messages, { temperature: 0.1, maxTokens: 800, model: opts.model ?? this.cfg.qaModel });
+      try {
+        const parsed = schema.safeParse(extractJson(raw));
+        if (parsed.success) return parsed.data;
+        lastError = parsed.error.issues.map((x) => `${x.path.join(".")}: ${x.message}`).join("; ");
+      } catch (e) {
+        lastError = (e as Error).message;
+      }
+      messages.push({ role: "assistant", content: raw }, { role: "user", content: `Invalid JSON (${lastError}). Return only the corrected JSON object.` });
+    }
+    throw new Error(`vision model did not return valid JSON: ${lastError}`);
   }
 
   /** Text-to-image. Returns PNG/JPEG bytes. */

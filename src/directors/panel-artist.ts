@@ -2,15 +2,79 @@ import { promises as fs } from "node:fs";
 import type { DeepInfra } from "../providers/deepinfra.js";
 import type { Project } from "../project.js";
 import type { StorytellerConfig } from "../config.js";
-import { panelPrompt } from "../prompts.js";
+import { panelPrompt, type PanelMode } from "../prompts.js";
 import { composeReferenceSheet } from "../engine/ffmpeg.js";
-import type { Cast, Shot, Style, World } from "../types.js";
+import type { Cast, CharacterAsset, LocationAsset, Shot, Style, World } from "../types.js";
+
+export interface PanelContext {
+  di: DeepInfra;
+  project: Project;
+  style: Style;
+  cast: Cast;
+  world: World;
+  cfg: StorytellerConfig;
+  log: (m: string) => void;
+}
+
+export interface DrawOptions {
+  /** How to draw: model sheet of everyone in shot, primary character only, style reference only, or plain text. */
+  mode?: PanelMode;
+  /** Extra corrective instruction appended to the prompt. */
+  fix?: string;
+  /** Write to this project-relative path instead of shots/<id>.png. */
+  out?: string;
+}
+
+export function shotCast(shot: Shot, cast: Cast, world: World) {
+  const chars = shot.characters
+    .map((id) => cast.characters.find((c) => c.id === id))
+    .filter((c): c is CharacterAsset => Boolean(c));
+  const loc = world.locations.find((l) => l.id === shot.location);
+  return { chars, loc };
+}
+
+/** An approved image that defines the film's look: a character master, else a location. */
+export function styleAnchor(cast: Cast, world: World, prefer?: CharacterAsset): string | null {
+  return prefer?.master ?? cast.characters[0]?.master ?? world.locations[0]?.reference ?? null;
+}
 
 /**
- * Draws one story panel. When the shot has characters (or a location) and an edit model is configured,
- * their master references are stacked into a model sheet and the panel is generated from it, so faces
- * and outfits stay consistent. Falls back to plain text-to-image if the edit call fails.
+ * Draws one story panel and returns the mode actually used. Character shots are drawn from a reference
+ * sheet so faces stay consistent; any reference failure falls back to plain text-to-image.
  */
+export async function drawPanelWith(ctx: PanelContext, shot: Shot, opts: DrawOptions = {}): Promise<{ rel: string; mode: PanelMode }> {
+  const { di, project, style, cast, world, cfg, log } = ctx;
+  const rel = opts.out ?? `shots/${shot.id}.png`;
+  const { chars, loc } = shotCast(shot, cast, world);
+  let mode: PanelMode = opts.mode ?? (cfg.editModel && chars.length ? "sheet" : "text");
+  if (!cfg.editModel) mode = "text";
+  if ((mode === "sheet" || mode === "single-ref") && !chars.length) mode = "text";
+
+  if (mode !== "text") {
+    const refs =
+      mode === "sheet"
+        ? [...chars.map((c) => c.master), ...(loc ? [loc.reference] : [])]
+        : mode === "single-ref"
+          ? [chars[0]!.master]
+          : [styleAnchor(cast, world, chars[0])].filter((x): x is string => Boolean(x));
+    if (refs.length) {
+      try {
+        const sheetRel = `shots/.refs/${shot.id}-${mode}.png`;
+        await fs.mkdir(project.p("shots/.refs"), { recursive: true });
+        await composeReferenceSheet(refs.map((r) => project.p(r)), project.p(sheetRel));
+        const img = await di.editImage(await fs.readFile(project.p(sheetRel)), panelPrompt(style, shot, chars, loc, mode, opts.fix), cfg.imageSize);
+        await project.write(rel, img);
+        return { rel, mode };
+      } catch (e) {
+        log(`  ⚠ ${shot.id}: reference edit failed (${(e as Error).message.slice(0, 120)}), using text-to-image`);
+      }
+    }
+  }
+  await project.write(rel, await di.generateImage(panelPrompt(style, shot, chars, loc, "text", opts.fix), cfg.imageSize));
+  return { rel, mode: "text" };
+}
+
+/** Back-compat wrapper. */
 export async function drawPanel(
   di: DeepInfra,
   project: Project,
@@ -21,26 +85,7 @@ export async function drawPanel(
   cfg: StorytellerConfig,
   log: (m: string) => void,
 ): Promise<string> {
-  const rel = `shots/${shot.id}.png`;
-  const chars = shot.characters
-    .map((id) => cast.characters.find((c) => c.id === id))
-    .filter((c): c is NonNullable<typeof c> => Boolean(c));
-  const loc = world.locations.find((l) => l.id === shot.location);
-
-  const refs = [...chars.map((c) => project.p(c.master)), ...(loc && chars.length ? [project.p(loc.reference)] : [])];
-  if (cfg.editModel && chars.length > 0) {
-    try {
-      const sheetRel = `shots/.refs/${shot.id}.png`;
-      await fs.mkdir(project.p("shots/.refs"), { recursive: true });
-      await composeReferenceSheet(refs, project.p(sheetRel));
-      const sheet = await fs.readFile(project.p(sheetRel));
-      const img = await di.editImage(sheet, panelPrompt(style, shot, chars, loc, true), cfg.imageSize);
-      await project.write(rel, img);
-      return rel;
-    } catch (e) {
-      log(`  ⚠ ${shot.id}: reference edit failed (${(e as Error).message.slice(0, 120)}), using text-to-image`);
-    }
-  }
-  await project.write(rel, await di.generateImage(panelPrompt(style, shot, chars, loc, false), cfg.imageSize));
-  return rel;
+  return (await drawPanelWith({ di, project, style, cast, world, cfg, log }, shot)).rel;
 }
+
+export type { LocationAsset };
