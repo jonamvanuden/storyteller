@@ -1,5 +1,5 @@
 import type { DeepInfra } from "../providers/deepinfra.js";
-import { CAMERA_PRESETS, EFFECTS, SHOT_TYPES, StoryboardSchema, type StoryBible, type Storyboard, type Style } from "../types.js";
+import { CAMERA_PRESETS, EFFECTS, SHOT_TYPES, TRANSITIONS, StoryboardSchema, type StoryBible, type Storyboard, type Style } from "../types.js";
 import { normalizeText } from "../util.js";
 
 const SYSTEM = `You are the director of a narrated manga film. You do not just cut the script every few seconds:
@@ -14,10 +14,19 @@ Hard rules:
 - Vary shot types and cameras. Use stillness and silence on purpose.
 - "visual" is a concrete drawing instruction for one manga panel (who, doing what, where, composition, expression, lighting). Never put text, captions or speech bubbles in the panel.
 - "characters" only lists ids from the cast that are VISIBLY drawn in that panel. "location" is a location id or omitted.
+- This is a MOVING film, not a slideshow. Every narrated shot gets camera movement.
+  "static" is allowed for at most one silent hold in the whole film. Never use the same camera on two shots in a row.
 - shotType: ${SHOT_TYPES.join(" | ")}
-- camera: ${CAMERA_PRESETS.join(" | ")}  (impactZoom/shake for shocks, slowPushIn for emotion, pans to reveal)
-- effects (optional): ${EFFECTS.join(" | ")}
-- transition: "cut" (default) or "fade" (time jumps, flashbacks, endings)
+- camera: ${CAMERA_PRESETS.join(" | ")}
+  slowPushIn = emotion/realisation, slowPullOut = isolation/reveal of scale, pans = reveal environments,
+  impactZoom/crashZoom/shake = shocks and twists, dutchTilt = unease/wrongness, drift = calm breathing hold.
+- effects (0-3 per shot, use them!): ${EFFECTS.join(" | ")}
+  speedLines = sudden focus/shock on a face, actionLines = motion, halftone = manga texture, rain/dust = atmosphere
+  (if the story has rain, put rain on every outdoor shot), glitch = digital/supernatural wrongness, flash = impact,
+  flashback = memories.
+- transition INTO this shot: ${TRANSITIONS.join(" | ")}
+  cut = default, flash = shock/impact, slash = dramatic beat change, whip = fast energy, zoom = diving into a detail,
+  wipe = time passing, fade = flashbacks and the ending. Use at least 3 different transitions in the film.
 
 JSON shape:
 {"shots":[{"id":"shot_001","narration":string,"visual":string,"characters":string[],"location"?:string,

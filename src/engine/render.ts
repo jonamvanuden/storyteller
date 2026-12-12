@@ -148,6 +148,16 @@ export function zoompan(
       z = "1.08";
       shake = true;
       break;
+    case "crashZoom":
+      z = `1+0.4*min(1,${p}*5)`;
+      break;
+    case "dutchTilt":
+      z = `1.05+0.1*${p}`;
+      break;
+    case "drift":
+      z = `1.04+0.03*${p}`;
+      x = `(iw-iw/zoom)*(0.4+0.2*${p})`;
+      break;
   }
   if (shake) {
     const amp = `(iw/zoom)*0.012*(1-0.7*${p})`;
@@ -164,6 +174,7 @@ function effectFilters(shot: TimelineShot, fps: number): string[] {
   if (shot.effects.includes("vignette") && !shot.effects.includes("flashback")) f.push("vignette=PI/5");
   if (shot.effects.includes("grain")) f.push("noise=alls=9:allf=t");
   if (shot.effects.includes("flash")) f.push("fade=t=in:st=0:d=0.3:color=white");
+  if (shot.transition === "flash" && !shot.effects.includes("flash")) f.push("fade=t=in:st=0:d=0.25:color=white");
   if (shot.transition === "fade") {
     const d = Math.min(0.4, shot.duration / 4);
     f.push(`fade=t=in:st=0:d=${d}`, `fade=t=out:st=${Math.max(0, shot.duration - d).toFixed(3)}:d=${d}`);

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { extractJson } from "../src/providers/deepinfra.js";
 import { sanitize } from "../src/directors/storyboard-director.js";
-import { editTimeline, TAIL_PAD } from "../src/directors/film-editor.js";
+import { dynamize, editTimeline, TAIL_PAD } from "../src/directors/film-editor.js";
 import { buildAss, zoompan } from "../src/engine/render.js";
 import { loadConfig } from "../src/config.js";
 import { panelPrompt } from "../src/prompts.js";
@@ -73,5 +73,42 @@ describe("prompts", () => {
     expect(p).toMatch(/left to right: Daniel, the factory/);
     expect(p).toMatch(/manga panel/);
     expect(p).toMatch(/red accent/);
+  });
+});
+
+describe("dynamize (editor pass)", () => {
+  const flat = sanitize(
+    StoryboardSchema.parse({ shots: BOARD.shots.map((x) => ({ ...x, camera: "static", effects: [], transition: "cut" })) }),
+    SCRIPT,
+    bible,
+  ).shots;
+
+  it("puts motion on every narrated shot and never repeats a camera back to back", () => {
+    const out = dynamize(flat, { bible, style, script: SCRIPT });
+    out.forEach((s, i) => {
+      if (s.narration) expect(s.camera).not.toBe("static");
+      if (i > 0) expect(s.camera).not.toBe(out[i - 1]!.camera);
+    });
+    expect(out.filter((s) => s.camera === "static").length).toBeLessThanOrEqual(1);
+  });
+
+  it("varies transitions and adds texture, memory and shock treatment", () => {
+    const out = dynamize(flat, { bible, style, script: SCRIPT });
+    expect(new Set(out.map((s) => s.transition)).size).toBeGreaterThanOrEqual(3);
+    expect(out[0]!.transition).toBe("fade");
+    expect(out.every((s) => s.effects.includes("grain") && s.effects.includes("halftone"))).toBe(true);
+    expect(out[3]!.effects).toContain("flashback"); // "years ago"
+  });
+
+  it("adds rain everywhere when the story is rainy", () => {
+    const out = dynamize(flat, { bible, style, script: "The rain had not stopped for eleven days." });
+    expect(out.filter((s) => s.effects.includes("rain")).length).toBeGreaterThanOrEqual(4);
+  });
+
+  it("keeps deliberate choices", () => {
+    const chosen = flat.map((s, i) => (i === 1 ? { ...s, camera: "dutchTilt" as const, transition: "whip" as const } : s));
+    const out = dynamize(chosen, { bible, style });
+    expect(out[1]!.camera).toBe("dutchTilt");
+    expect(out[1]!.transition).toBe("whip");
   });
 });

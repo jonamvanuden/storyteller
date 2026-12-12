@@ -6,7 +6,11 @@ picks a manga look, casts and draws the characters, builds the world, storyboard
 narrates with one storyteller voice, and renders a finished film with camera moves, captions and music.
 
 Everything AI runs on **one DeepInfra key**: LLM (directors), FLUX (images), FLUX Kontext (character-consistent panels), Kokoro (narrator), ACE-Step (background score).
-Rendering is plain **ffmpeg**: no Remotion or browser needed.
+Rendering is **Remotion** (React in headless Chrome) for dynamic manga motion: spring-eased camera,
+speed lines, halftone, grain, rain/dust, impact flashes, slash/whip/zoom transitions, a title stamp and
+narration boxes that reveal word by word. **ffmpeg** is the fast fallback (`--engine ffmpeg`).
+On first render Remotion downloads its own headless Chrome (one time, about 100 MB).
+Remotion has its own license: free for individuals and companies of up to 3 people.
 
 ```
 script.txt ─▶ analyze ─▶ style ─▶ cast ─▶ world ─▶ storyboard ─▶ panels ─▶ narrate ─▶ timeline ─▶ music ─▶ render ─▶ film.mp4
@@ -69,16 +73,17 @@ Options: `--landscape`/`--square` (default vertical 1080×1920), `--seconds 60` 
 | storyboard | Director: splits the script verbatim into shots and adds silent beats, shot types, camera, effects, transitions | `storyboard.json` |
 | panels | Panel artist: stacks the characters' masters (plus the location) into a model sheet and draws the panel from it, so faces stay consistent | `shots/shot_NNN.png` |
 | narrate | The single narrator (Kokoro TTS), one clip per shot | `audio/shot_NNN.wav`, `narration.json` |
-| timeline | Film editor: timing from **real** audio durations | `timeline.json` |
+| timeline | Film editor: timing from **real** audio durations, plus an editing pass that guarantees motion (no static narrated shots, no repeated camera), varies transitions, and adds manga texture, story atmosphere (rain/dust), flashback and shock treatment | `timeline.json` |
 | music | Music director writes an instrumental score brief from the story's arc → ACE-Step generates it. Or uses your own track, or none | `music.json`, `audio/music.*` |
 | render | ffmpeg: camera moves, effects, captions, music ducked under the narrator (sidechain) | `renders/film.mp4` |
 
 Every stage writes to the project folder and is **skipped if its output exists**, so runs resume after a crash
 and you can hand-edit any JSON (e.g. tweak `storyboard.json`) and re-run from that stage.
 
-**Camera presets:** `static`, `slowPushIn`, `slowPullOut`, `panLeft/Right/Up/Down`, `impactZoom`, `shake`.
-`--stepped` quantises motion to ~6 updates/s, giving a limited-animation manga feel instead of smooth video.
-**Effects:** `grain`, `flash`, `shake`, `vignette`, `flashback`. **Transitions:** `cut`, `fade`.
+**Camera:** `drift`, `slowPushIn`, `slowPullOut`, `panLeft/Right/Up/Down`, `impactZoom`, `crashZoom`, `dutchTilt`, `shake`, `static`.
+**Effects:** `speedLines`, `actionLines`, `halftone`, `grain`, `vignette`, `rain`, `dust`, `glitch`, `flash`, `shake`, `flashback`.
+**Transitions:** `cut` (with punch-in), `flash`, `slash`, `whip`, `zoom`, `wipe`, `fade`.
+Camera and FX changes are free to re-apply: `storyteller run <project> --from timeline` (no API calls except a missing music step).
 
 ## Models (override via flags or env)
 

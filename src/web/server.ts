@@ -25,7 +25,7 @@ interface Job {
   listeners: Set<http.ServerResponse>;
 }
 
-const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint"] as const;
+const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard"] as const;
 const MUSIC_KEYS = ["musicMode", "musicHint", "music"] as const;
 const AUDIO_EXT = [".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"];
 
@@ -339,6 +339,8 @@ function pickSettings(input: unknown): Partial<StorytellerConfig> {
   if (out.height !== undefined) out.height = Number(out.height);
   if (out.musicVolume !== undefined) out.musicVolume = Math.min(1, Math.max(0, Number(out.musicVolume) || 0));
   if (out.musicMode !== undefined && !["ai", "file", "none"].includes(String(out.musicMode))) delete out.musicMode;
+  if (out.engine !== undefined && !["remotion", "ffmpeg"].includes(String(out.engine))) delete out.engine;
+  if (out.titleCard !== undefined) out.titleCard = Boolean(out.titleCard);
   return out as Partial<StorytellerConfig>;
 }
 

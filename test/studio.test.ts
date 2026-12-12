@@ -22,7 +22,7 @@ describe("web studio", () => {
     port: 0,
     host: "127.0.0.1",
     fetchImpl,
-    baseConfig: { apiKey: "test", fps: 12, concurrency: 2 },
+    baseConfig: { apiKey: "test", fps: 12, concurrency: 2, engine: "ffmpeg" },
   });
   let base = "";
   beforeAll(async () => {

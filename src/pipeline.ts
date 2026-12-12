@@ -10,6 +10,7 @@ import { storyboard } from "./directors/storyboard-director.js";
 import { drawPanel } from "./directors/panel-artist.js";
 import { editTimeline } from "./directors/film-editor.js";
 import { renderTimeline } from "./engine/render.js";
+import { renderWithRemotion } from "./engine/remotion.js";
 import { scoreFilm } from "./directors/music-director.js";
 import { mediaDuration } from "./engine/ffmpeg.js";
 import { pool } from "./util.js";
@@ -183,7 +184,11 @@ export class Production {
       case "timeline": {
         const board = await p.readJson<Storyboard>("storyboard.json");
         const clips = await p.readJson<NarrationClip[]>("narration.json");
-        const tl = editTimeline(p.id, board, clips, this.cfg);
+        const tl = editTimeline(p.id, board, clips, this.cfg, {
+          bible: await this.bible().catch(() => null),
+          style: await this.style().catch(() => null),
+          script: await p.readText("script.txt"),
+        });
         await p.writeJson("timeline.json", tl);
         this.log(`  ${tl.shots.length} shots, ${tl.duration.toFixed(1)}s`);
         break;
@@ -195,6 +200,22 @@ export class Production {
       case "render": {
         const tl = await p.readJson<Timeline>("timeline.json");
         tl.music = await this.musicTrack();
+        if (this.cfg.engine === "remotion") {
+          try {
+            const out = await renderWithRemotion(p, tl, {
+              captions: this.cfg.captions,
+              musicVolume: this.cfg.musicVolume,
+              music: tl.music,
+              titleCard: this.cfg.titleCard,
+              browserExecutable: this.cfg.browser,
+              log: this.log,
+            });
+            this.log(`  🎬 ${p.p(out)}`);
+            break;
+          } catch (e) {
+            this.log(`  ⚠ Remotion render failed, falling back to ffmpeg: ${(e as Error).message.split("\n")[0]}`);
+          }
+        }
         const out = await renderTimeline(p, tl, {
           motion: this.cfg.motion,
           captions: this.cfg.captions,

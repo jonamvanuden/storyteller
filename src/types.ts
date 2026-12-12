@@ -58,6 +58,7 @@ export type Style = z.infer<typeof StyleSchema>;
 
 export const CAMERA_PRESETS = [
   "static",
+  "drift",
   "slowPushIn",
   "slowPullOut",
   "panLeft",
@@ -65,6 +66,8 @@ export const CAMERA_PRESETS = [
   "panUp",
   "panDown",
   "impactZoom",
+  "crashZoom",
+  "dutchTilt",
   "shake",
 ] as const;
 export type CameraPreset = (typeof CAMERA_PRESETS)[number];
@@ -81,8 +84,23 @@ export const SHOT_TYPES = [
   "highAngle",
 ] as const;
 
-export const EFFECTS = ["grain", "flash", "shake", "vignette", "flashback"] as const;
+export const EFFECTS = [
+  "grain",
+  "halftone",
+  "vignette",
+  "flash",
+  "shake",
+  "flashback",
+  "speedLines",
+  "actionLines",
+  "rain",
+  "dust",
+  "glitch",
+] as const;
 export type Effect = (typeof EFFECTS)[number];
+
+export const TRANSITIONS = ["cut", "fade", "flash", "slash", "wipe", "whip", "zoom"] as const;
+export type Transition = (typeof TRANSITIONS)[number];
 
 /** Phase 4 — storyboard director output. One narrator, no character dialogue. */
 export const ShotSchema = z.object({
@@ -97,7 +115,7 @@ export const ShotSchema = z.object({
   camera: z.enum(CAMERA_PRESETS).catch("slowPushIn"),
   mood: z.string().default(""),
   effects: z.array(z.enum(EFFECTS).catch("grain")).default([]),
-  transition: z.enum(["cut", "fade"]).catch("cut"),
+  transition: z.enum(TRANSITIONS).catch("cut"),
   /** Minimum on-screen seconds (silent beats use this as their duration). */
   minDuration: z.number().min(0.5).max(20).default(2.5),
 });
@@ -142,8 +160,11 @@ export interface TimelineShot {
   audio: string | null;
   camera: CameraPreset;
   effects: Effect[];
-  transition: "cut" | "fade";
+  transition: Transition;
   caption: string;
+  /** Seconds of narration inside the shot (for caption word timing). */
+  speech: number;
+  shotType: string;
 }
 
 export interface Timeline {
@@ -154,4 +175,8 @@ export interface Timeline {
   duration: number;
   shots: TimelineShot[];
   music: string | null;
+  title?: string;
+  /** Visual mode for the renderer's overlays. */
+  colorMode?: "monochrome" | "monochrome+accent" | "color";
+  accentColor?: string;
 }

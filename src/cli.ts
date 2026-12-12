@@ -30,7 +30,9 @@ Options
   --speed <n>              narration speed, default 1
   --landscape | --square   default is vertical 1080x1920
   --seconds <n>            rough target length for the storyboard
-  --stepped                limited-animation "manga" camera instead of smooth moves
+  --engine ffmpeg          simple fast renderer instead of Remotion (default: remotion)
+  --no-title               no title stamp at the start
+  --stepped                limited-animation "manga" camera (ffmpeg engine)
   --no-captions            don't burn narration captions
   --concurrency <n>        parallel API calls, default 3
   --llm <model> --image-model <model> --edit-model <model|none> --tts <model> --music-model <model>
@@ -56,6 +58,8 @@ async function main() {
       square: { type: "boolean" },
       seconds: { type: "string" },
       stepped: { type: "boolean" },
+      engine: { type: "string" },
+      "no-title": { type: "boolean" },
       "no-captions": { type: "boolean" },
       concurrency: { type: "string" },
       llm: { type: "string" },
@@ -90,6 +94,8 @@ async function main() {
     speechSpeed: num(v.speed),
     targetSeconds: num(v.seconds) ?? null,
     motion: v.stepped ? "stepped" : undefined,
+    engine: v.engine === "ffmpeg" || v.engine === "remotion" ? v.engine : undefined,
+    titleCard: v["no-title"] ? false : undefined,
     captions: v["no-captions"] ? false : undefined,
     concurrency: num(v.concurrency),
     llmModel: v.llm,

@@ -168,7 +168,11 @@ function settingsForm(s = {}) {
       <option value="square" ${aspect === "square" ? "selected" : ""}>Square 1080×1080</option></select></div>
     <div><label>Target length (s)</label><input type="number" id="sSeconds" min="10" max="900" placeholder="auto" value="${esc(s.targetSeconds ?? "")}"></div>
     <div><label>Narration speed</label><input type="number" id="sSpeed" step="0.05" min="0.5" max="2" value="${esc(s.speechSpeed ?? 1)}"></div>
-    <div><label class="check"><input type="checkbox" id="sStepped" ${s.motion === "stepped" ? "checked" : ""}> Stepped manga motion</label></div>
+    <div><label>Renderer</label><select id="sEngine">
+      <option value="remotion" ${(s.engine || "remotion") === "remotion" ? "selected" : ""}>Remotion: dynamic manga FX</option>
+      <option value="ffmpeg" ${s.engine === "ffmpeg" ? "selected" : ""}>ffmpeg: fast and simple</option></select></div>
+    <div><label class="check"><input type="checkbox" id="sTitle" ${s.titleCard === false ? "" : "checked"}> Title stamp</label></div>
+    <div><label class="check"><input type="checkbox" id="sStepped" ${s.motion === "stepped" ? "checked" : ""}> Stepped motion (ffmpeg)</label></div>
     <div><label class="check"><input type="checkbox" id="sCaptions" ${s.captions === false ? "" : "checked"}> Burn captions</label></div>
     <div><label>Background music</label><select id="sMusic" onchange="musicModeChanged()">
       <option value="ai" ${(s.musicMode || "ai") === "ai" ? "selected" : ""}>AI score (generated)</option>
@@ -205,6 +209,8 @@ function readSettings() {
     speechSpeed: Number($("#sSpeed").value) || 1,
     motion: $("#sStepped").checked ? "stepped" : "smooth",
     captions: $("#sCaptions").checked,
+    engine: $("#sEngine").value,
+    titleCard: $("#sTitle").checked,
     musicMode: $("#sMusic").value,
     musicHint: $("#sMusicHint").value.trim(),
     musicVolume: Number($("#sMusicVol").value),
@@ -365,7 +371,7 @@ function tabSettings() {
     <div><label>Script</label><textarea class="script" id="eScript">${esc(info.script)}</textarea></div>
     <div class="row"><button class="btn" onclick="saveScript()">Save script</button><span class="muted" style="font-size:12px">After changing the script, re-run from <b>analyze</b>.</span></div>
     <h2>Settings</h2>${settingsForm(info.settings || {})}
-    <div class="row"><button class="btn" onclick="saveSettings()">Save settings</button><span class="muted" style="font-size:12px">Look → re-run from style · voice/speed → from narrate · format/motion/captions/volume → re-render · music choice → Resume.</span></div>
+    <div class="row"><button class="btn" onclick="saveSettings()">Save settings</button><span class="muted" style="font-size:12px">Look → re-run from style · voice/speed → from narrate · format/renderer/captions/volume → re-render · camera &amp; FX → re-run from timeline · music choice → Resume.</span></div>
   </div>`;
   musicModeChanged();
 }
