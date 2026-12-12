@@ -6,7 +6,7 @@ import { Production } from "../src/pipeline.js";
 import { nextMode, type QAReport } from "../src/directors/continuity-supervisor.js";
 import { SCRIPT, fakeDeepInfra } from "./fake-deepinfra.js";
 
-const cfg = { apiKey: "test", width: 360, height: 640, fps: 12, concurrency: 1, engine: "ffmpeg" as const, musicMode: "none" as const, qaRetries: 2 };
+const cfg = { apiKey: "test", width: 360, height: 640, fps: 12, concurrency: 1, engine: "ffmpeg" as const, musicMode: "none" as const, qaRetries: 2, pacing: "fast" as const };
 
 describe("nextMode", () => {
   it("picks a strategy from the problem", () => {

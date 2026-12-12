@@ -1,6 +1,7 @@
 import type { DeepInfra } from "../providers/deepinfra.js";
-import { CAMERA_PRESETS, EFFECTS, SHOT_TYPES, TRANSITIONS, StoryboardSchema, type StoryBible, type Storyboard, type Style } from "../types.js";
+import { CAMERA_PRESETS, EFFECTS, LOOP_ROLES, SHOT_TYPES, TRANSITIONS, StoryboardSchema, type StoryBible, type Storyboard, type Style } from "../types.js";
 import { normalizeText } from "../util.js";
+import { enforceBudget, shotBudget, type Pacing } from "./pacing.js";
 
 const SYSTEM = `You are the director of a narrated manga film. You do not just cut the script every few seconds:
 you decide what the audience should SEE and FEEL at each moment, like a film director storyboarding.
@@ -8,8 +9,24 @@ you decide what the audience should SEE and FEEL at each moment, like a film dir
 Hard rules:
 - ONE narrator reads the script. Split the script into shots; the "narration" fields, concatenated in order,
   must reproduce the ENTIRE script VERBATIM (same words, same order, nothing added, nothing dropped).
-- Each narrated shot carries one sentence or a meaningful phrase (roughly 3-20 words).
-- You MAY add silent shots (narration "") for reactions, pauses, symbolism or emotional holds; give them minDuration 1.5-4.
+- Follow the SHOT BUDGET you are given: aim for the target number of shots. A narrated shot may carry one
+  or several sentences; group sentences that belong to the same visual moment.
+- You MAY add silent shots (narration "") for reactions, reveals or emotional holds, within the silent-shot budget;
+  give them minDuration 1.2-3.
+
+RETENTION — OPEN/CLOSE LOOPS (this is addictive short-form drama; the viewer must never feel safe to swipe away):
+- Every shot has a "loop" role and a "question" (the few-word question it raises or answers):
+  hook = shot 1. Raise a burning visual question within 2 seconds (a mysterious detail, a hidden face, something wrong).
+  open = plant a question without answering it: WITHHOLD visually (face in shadow, from behind, cropped at the
+         eyes, object half out of frame, someone in the background, a close-up the viewer cannot place yet).
+  closeOpen = THE DEFAULT for the middle of the film: pay off an earlier question (REVEAL: pull out, turn around,
+         show the hidden face/object) AND in the same panel plant a new one (a new detail, a glance off-screen, a shadow).
+  close = a clean payoff of a big question (use sparingly, for twists).
+  cliffhanger = the LAST shot. Never resolve everything: end on an unanswered visual question.
+  beat = only for short silent breathing holds.
+- Every "open" must be closed by a later shot. Before the end, at least one new question stays open.
+- Withholding and revealing is done with the IMAGE (framing, light, what is hidden), not by changing the narration.
+- Never make a shot that only illustrates the sentence literally; every panel must add tension, a clue or a reveal.
 - Show things the script implies but does not state: establishing shots, symbolic inserts, flashbacks, reaction close-ups.
 - Vary shot types and cameras. Use stillness and silence on purpose.
 - "visual" is a concrete drawing instruction for one manga panel (who, doing what, where, composition, expression, lighting). Never put text, captions or speech bubbles in the panel.
@@ -28,24 +45,38 @@ Hard rules:
   cut = default, flash = shock/impact, slash = dramatic beat change, whip = fast energy, zoom = diving into a detail,
   wipe = time passing, fade = flashbacks and the ending. Use at least 3 different transitions in the film.
 
+- loop: ${LOOP_ROLES.join(" | ")}
+
 JSON shape:
 {"shots":[{"id":"shot_001","narration":string,"visual":string,"characters":string[],"location"?:string,
-  "shotType":string,"camera":string,"mood":string,"effects":string[],"transition":"cut"|"fade","minDuration":number}]}`;
+  "shotType":string,"camera":string,"mood":string,"effects":string[],"transition":string,"minDuration":number,
+  "loop":string,"question":string}]}`;
+
+export interface StoryboardOptions {
+  targetSeconds?: number | null;
+  pacing?: Pacing;
+  maxShots?: number | null;
+  speechSpeed?: number;
+}
 
 export async function storyboard(
   di: DeepInfra,
   script: string,
   bible: StoryBible,
   style: Style,
-  targetSeconds: number | null,
+  optsOrSeconds: StoryboardOptions | number | null = {},
   log: (m: string) => void = () => {},
 ): Promise<Storyboard> {
+  const opts: StoryboardOptions = typeof optsOrSeconds === "object" && optsOrSeconds ? optsOrSeconds : { targetSeconds: optsOrSeconds as number | null };
+  const targetSeconds = opts.targetSeconds ?? null;
+  const budget = shotBudget(script, opts.pacing ?? "normal", opts.maxShots ?? null, opts.speechSpeed ?? 1);
   const user = [
     `STYLE: ${style.name} — ${style.atmosphere}`,
     `CAST: ${bible.characters.map((c) => `${c.id} (${c.name}, ${c.role})`).join(", ") || "none"}`,
     `LOCATIONS: ${bible.locations.map((l) => `${l.id} (${l.name})`).join(", ") || "none"}`,
     `EMOTIONAL ARC: ${bible.emotionalArc.join(" → ")}`,
     targetSeconds ? `TARGET LENGTH: about ${targetSeconds} seconds` : "",
+    `SHOT BUDGET: about ${budget.target} shots in total (never more than ${budget.max}), at most ${budget.silentMax} silent shots. Narration runs about ${Math.round(budget.narrationSeconds)} seconds.`,
     `SCRIPT:\n"""\n${script}\n"""`,
   ]
     .filter(Boolean)
@@ -55,7 +86,8 @@ export async function storyboard(
   for (let attempt = 0; attempt < 2; attempt++) {
     const board = await di.chatJSON(SYSTEM, user, StoryboardSchema, { temperature: 0.8 });
     try {
-      return sanitize(board, script, bible, log);
+      const clean = sanitize(board, script, bible, log);
+      return { shots: enforceBudget(clean.shots, budget, log) };
     } catch (e) {
       lastErr = e;
       log(`  retrying storyboard: ${(e as Error).message}`);

@@ -39,6 +39,7 @@ export function editTimeline(
       caption: s.narration,
       speech: round(speech),
       shotType: s.shotType,
+      loop: s.loop,
     };
     t += duration;
     return shot;
@@ -94,6 +95,16 @@ export function dynamize(shots: Shot[], ctx: EditContext = {}): Shot[] {
     const prev = out[i - 1];
     const silent = !s.narration.trim();
 
+    // 0. loop roles drive the camera: hooks grab, reveals pull back, cliffhangers creep in and hold
+    if (s.loop === "hook" && ["static", "drift", "slowPullOut"].includes(s.camera)) s.camera = s.shotType === "establishing" ? "slowPushIn" : "crashZoom";
+    if ((s.loop === "close" || s.loop === "closeOpen") && s.camera === "static") s.camera = "slowPullOut";
+    if (s.loop === "close" && !SHOCK.test(mood) && s.transition === "cut") s.transition = "flash";
+    if (s.loop === "cliffhanger") {
+      if (!["slowPushIn", "crashZoom", "dutchTilt"].includes(s.camera)) s.camera = "slowPushIn";
+      s.minDuration = Math.max(s.minDuration, 2.5);
+      if (!s.effects.includes("vignette")) s.effects.push("vignette");
+    }
+
     // 1. camera: motion on every narrated shot, at most one static hold, no repeats
     if (s.camera === "static" && (!silent || staticUsed)) s.camera = pickMove(s, i, prev?.camera);
     if (s.camera === "static") staticUsed = true;
@@ -111,7 +122,7 @@ export function dynamize(shots: Shot[], ctx: EditContext = {}): Shot[] {
     if (["closeup", "extremeCloseup"].includes(s.shotType) && !s.effects.includes("vignette")) s.effects.push("vignette");
 
     // 3. transitions: vary the "cut" default
-    if (i === 0) s.transition = "fade";
+    if (i === 0) s.transition = s.loop === "hook" ? "flash" : "fade";
     else if (s.transition === "cut") s.transition = pickTransition(s, i, mood, prev?.transition);
     if (i === shots.length - 1 && s.transition === "cut") s.transition = "fade";
 

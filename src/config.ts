@@ -52,6 +52,12 @@ export interface StorytellerConfig {
   styleHint: string | null;
   /** Rough target film length in seconds, guides the storyboard. */
   targetSeconds: number | null;
+  /** Cutting rhythm: slow ≈ 7s per shot, normal ≈ 4.5s, fast ≈ 2.8s. */
+  pacing: "slow" | "normal" | "fast";
+  /** Hard cap on the number of shots (enforced by merging). */
+  maxShots: number | null;
+  /** Rewrite the script into hook / open-loop / cliffhanger format before production (original kept). */
+  retentionRewrite: boolean;
 }
 
 export type Quality = "low" | "medium" | "high";
@@ -155,6 +161,9 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     musicHint: null,
     styleHint: null,
     targetSeconds: null,
+    pacing: (e("STORYTELLER_PACING") as "slow" | "normal" | "fast" | undefined) ?? "normal",
+    maxShots: e("STORYTELLER_MAX_SHOTS") ? Number(env.STORYTELLER_MAX_SHOTS) : null,
+    retentionRewrite: e("STORYTELLER_REWRITE") === "1",
     ...o,
   };
   cfg.quality = quality;

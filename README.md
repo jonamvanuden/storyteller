@@ -70,7 +70,7 @@ Options: `--landscape`/`--square` (default vertical 1080×1920), `--seconds 60` 
 | style | Art director: the manga look (monochrome / one accent / color, line work, screentones) | `style.json` |
 | cast | Casting director: one master portrait per recurring character | `characters/<id>/master.png`, `cast.json` |
 | world | World builder: one background reference per location | `locations/<id>.png`, `world.json` |
-| storyboard | Director: splits the script verbatim into shots and adds silent beats, shot types, camera, effects, transitions | `storyboard.json` |
+| storyboard | Director: splits the script verbatim into shots within a **shot budget** from the pacing (slow ≈ 7 s, normal ≈ 4.5 s, fast ≈ 2.8 s per shot; `--max-shots` caps it, enforced by merging). Every shot gets an **open/close loop role**: the hook grabs in 2 s, middle shots reveal one thing and plant the next question by hiding faces or cropping, and the last shot is a cliffhanger. Plus shot types, camera, effects, transitions | `storyboard.json` |
 | panels | Panel artist: stacks the characters' masters (plus the location) into a model sheet and draws the panel from it, so faces stay consistent. **Continuity supervisor:** a vision model (Qwen3-VL) checks each panel against the references for style mismatch, multi-panel pages, wrong or duplicated characters and photorealism. If a panel fails, the reviewer's fix goes into the prompt and it's redrawn with a better strategy (single reference, or style reference), up to 2 times; the best attempt is kept | `shots/shot_NNN.png`, `shots/.qa/` |
 | narrate | The single narrator (Kokoro TTS), one clip per shot | `audio/shot_NNN.wav`, `narration.json` |
 | timeline | Film editor: timing from **real** audio durations, plus an editing pass that guarantees motion (no static narrated shots, no repeated camera), varies transitions, and adds manga texture, story atmosphere (rain/dust), flashback and shock treatment | `timeline.json` |
@@ -84,6 +84,11 @@ and you can hand-edit any JSON (e.g. tweak `storyboard.json`) and re-run from th
 **Effects:** `speedLines`, `actionLines`, `halftone`, `grain`, `vignette`, `rain`, `dust`, `glitch`, `flash`, `shake`, `flashback`.
 **Transitions:** `cut` (with punch-in), `flash`, `slash`, `whip`, `zoom`, `wipe`, `fade`.
 Camera and FX changes are free to re-apply: `storyteller run <project> --from timeline` (no API calls except a missing music step).
+
+## Retention format
+
+- **Loop roles on every shot** (hook, open, close + open, close, cliffhanger) drive both the drawing (what's hidden, what's revealed) and the editing: hooks crash-zoom in, reveals pull back, big payoffs flash-cut, and the cliffhanger creeps in and holds.
+- **`--rewrite`** (studio: *Rewrite script as hook / open loops*) has a script doctor rewrite any plain script into that format first: a cold-open hook, chained open loops, and a cliffhanger. The original is kept in `script.original.txt` and restored when you switch it off.
 
 ## Quality presets
 

@@ -31,6 +31,9 @@ Options
   --speed <n>              narration speed, default 1
   --landscape | --square   default is vertical 1080x1920
   --seconds <n>            rough target length for the storyboard
+  --pacing slow|normal|fast  cutting rhythm: ~7s / ~4.5s (default) / ~2.8s per shot
+  --max-shots <n>          hard cap on the number of shots
+  --rewrite                rewrite the script into hook / open-loop / cliffhanger format first (original kept)
   --engine ffmpeg          simple fast renderer instead of Remotion (default: remotion)
   --no-title               no title stamp at the start
   --stepped                limited-animation "manga" camera (ffmpeg engine)
@@ -61,6 +64,9 @@ async function main() {
       landscape: { type: "boolean" },
       square: { type: "boolean" },
       seconds: { type: "string" },
+      pacing: { type: "string" },
+      "max-shots": { type: "string" },
+      rewrite: { type: "boolean" },
       stepped: { type: "boolean" },
       engine: { type: "string" },
       "no-title": { type: "boolean" },
@@ -100,6 +106,9 @@ async function main() {
     voice: v.voice,
     speechSpeed: num(v.speed),
     targetSeconds: num(v.seconds) ?? null,
+    pacing: v.pacing === "slow" || v.pacing === "normal" || v.pacing === "fast" ? v.pacing : undefined,
+    maxShots: num(v["max-shots"]),
+    retentionRewrite: v.rewrite ? true : undefined,
     motion: v.stepped ? "stepped" : undefined,
     engine: v.engine === "ffmpeg" || v.engine === "remotion" ? v.engine : undefined,
     titleCard: v["no-title"] ? false : undefined,

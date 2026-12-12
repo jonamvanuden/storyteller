@@ -102,6 +102,10 @@ export type Effect = (typeof EFFECTS)[number];
 export const TRANSITIONS = ["cut", "fade", "flash", "slash", "wipe", "whip", "zoom"] as const;
 export type Transition = (typeof TRANSITIONS)[number];
 
+/** Retention structure: every shot plays a role in an open/close loop chain. */
+export const LOOP_ROLES = ["hook", "open", "closeOpen", "close", "cliffhanger", "beat"] as const;
+export type LoopRole = (typeof LOOP_ROLES)[number];
+
 /** Phase 4 — storyboard director output. One narrator, no character dialogue. */
 export const ShotSchema = z.object({
   id: z.string(),
@@ -117,7 +121,11 @@ export const ShotSchema = z.object({
   effects: z.array(z.enum(EFFECTS).catch("grain")).default([]),
   transition: z.enum(TRANSITIONS).catch("cut"),
   /** Minimum on-screen seconds (silent beats use this as their duration). */
-  minDuration: z.number().min(0.5).max(20).default(2.5),
+  minDuration: z.number().min(0.5).max(20).catch(2.5).default(2.5),
+  /** Role in the open/close loop chain. */
+  loop: z.enum(LOOP_ROLES).catch("beat").default("beat"),
+  /** The question this shot raises or answers, in a few words. */
+  question: z.string().catch("").default(""),
 });
 export type Shot = z.infer<typeof ShotSchema>;
 
@@ -165,6 +173,7 @@ export interface TimelineShot {
   /** Seconds of narration inside the shot (for caption word timing). */
   speech: number;
   shotType: string;
+  loop?: LoopRole;
 }
 
 export interface Timeline {

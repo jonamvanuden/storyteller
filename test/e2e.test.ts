@@ -17,7 +17,7 @@ describe("full production with a fake DeepInfra", () => {
     execFileSync("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "sine=f=440:d=3", music]);
 
     const { fetchImpl, calls } = fakeDeepInfra({ failEditOnce: true });
-    const cfg = { apiKey: "test", width: 360, height: 640, fps: 12, concurrency: 2, music, engine: "ffmpeg" as const, qa: false };
+    const cfg = { apiKey: "test", width: 360, height: 640, fps: 12, concurrency: 2, music, engine: "ffmpeg" as const, qa: false, pacing: "fast" as const };
     const logs: string[] = [];
     await Production.create(dir, SCRIPT, cfg, fetchImpl);
     const prod = new Production(dir, cfg, fetchImpl, (m) => logs.push(m));
@@ -61,7 +61,7 @@ describe.skipIf(!process.env.STORYTELLER_BROWSER)("remotion engine", () => {
   it("renders the dynamic film with Remotion", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "st-remotion-"));
     const { fetchImpl } = fakeDeepInfra();
-    const cfg = { apiKey: "test", width: 270, height: 480, fps: 15, concurrency: 2, engine: "remotion" as const, browser: process.env.STORYTELLER_BROWSER!, qa: false };
+    const cfg = { apiKey: "test", width: 270, height: 480, fps: 15, concurrency: 2, engine: "remotion" as const, browser: process.env.STORYTELLER_BROWSER!, qa: false, pacing: "fast" as const };
     const logs: string[] = [];
     await Production.create(dir, SCRIPT, cfg, fetchImpl);
     const out = await new Production(dir, cfg, fetchImpl, (m) => logs.push(m)).run();

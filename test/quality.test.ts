@@ -45,7 +45,7 @@ describe("quality presets", () => {
   it("high quality falls back from FLUX.2 Pro to Kontext when edits are rejected", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "st-quality-"));
     const { fetchImpl, calls } = fakeDeepInfra({ rejectEditModel: "black-forest-labs/FLUX-2-pro" });
-    const cfg = { apiKey: "t", quality: "high" as const, qa: false, engine: "ffmpeg" as const, musicMode: "none" as const, concurrency: 1 };
+    const cfg = { apiKey: "t", quality: "high" as const, qa: false, engine: "ffmpeg" as const, musicMode: "none" as const, concurrency: 1, pacing: "fast" as const };
     await Production.create(dir, SCRIPT, cfg, fetchImpl);
     await new Production(dir, cfg, fetchImpl, () => {}).run({ to: "panels" });
     expect(calls.genModels.every((m) => m.startsWith("black-forest-labs/FLUX-2-pro@"))).toBe(true);

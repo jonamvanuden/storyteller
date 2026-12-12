@@ -115,6 +115,7 @@
 
 <script>
 const STAGES = ["analyze","style","cast","world","storyboard","panels","narrate","timeline","music","render"];
+const LOOP_ICON = { hook: "🪝 HOOK", open: "❓ OPEN", closeOpen: "↻ CLOSE + OPEN", close: "✔ CLOSE", cliffhanger: "⏸ CLIFFHANGER", beat: "" };
 const VOICES = [["auto","Auto (from story)"],["am_michael","Michael — US male"],["am_adam","Adam — US male"],["bm_george","George — UK male"],["af_heart","Heart — US female"],["af_bella","Bella — US female"],["bf_emma","Emma — UK female"]];
 let state = { current: null, info: null, tab: "storyboard", es: null, logs: [], poll: null, presets: {} };
 
@@ -174,6 +175,12 @@ function settingsForm(s = {}) {
       <option value="vertical" ${aspect === "vertical" ? "selected" : ""}>Vertical 1080×1920</option>
       <option value="landscape" ${aspect === "landscape" ? "selected" : ""}>Landscape 1920×1080</option>
       <option value="square" ${aspect === "square" ? "selected" : ""}>Square 1080×1080</option></select></div>
+    <div><label>Pacing</label><select id="sPacing">
+      <option value="slow" ${s.pacing === "slow" ? "selected" : ""}>Slow: ~7 s per shot</option>
+      <option value="normal" ${(s.pacing || "normal") === "normal" ? "selected" : ""}>Normal: ~4.5 s per shot</option>
+      <option value="fast" ${s.pacing === "fast" ? "selected" : ""}>Fast: ~2.8 s per shot</option></select></div>
+    <div><label>Max shots (optional)</label><input type="number" id="sMaxShots" min="3" max="120" placeholder="auto" value="${esc(s.maxShots ?? "")}"></div>
+    <div><label class="check"><input type="checkbox" id="sRewrite" ${s.retentionRewrite ? "checked" : ""}> Rewrite script as hook / open loops</label></div>
     <div><label>Target length (s)</label><input type="number" id="sSeconds" min="10" max="900" placeholder="auto" value="${esc(s.targetSeconds ?? "")}"></div>
     <div><label>Narration speed</label><input type="number" id="sSpeed" step="0.05" min="0.5" max="2" value="${esc(s.speechSpeed ?? 1)}"></div>
     <div><label>Renderer</label><select id="sEngine">
@@ -221,7 +228,10 @@ function readSettings() {
     styleHint: $("#sStyle").value.trim(),
     voice: $("#sVoice").value,
     width: dims[0], height: dims[1],
-    targetSeconds: $("#sSeconds").value ? Number($("#sSeconds").value) : undefined,
+    targetSeconds: $("#sSeconds").value ? Number($("#sSeconds").value) : "",
+    pacing: $("#sPacing").value,
+    maxShots: $("#sMaxShots").value ? Number($("#sMaxShots").value) : "",
+    retentionRewrite: $("#sRewrite").checked,
     speechSpeed: Number($("#sSpeed").value) || 1,
     motion: $("#sStepped").checked ? "stepped" : "smooth",
     captions: $("#sCaptions").checked,
@@ -353,7 +363,7 @@ function tabBoard() {
       <div class="img ${img ? "" : "none"}" ${img ? `style="background-image:url('${img}')" onclick="zoom('${img}')"` : ""}>
         ${img ? "" : running ? '<span class="pulse">drawing…</span>' : "not drawn"}<span class="tag">${s.id.replace("shot_", "#")}${dur ? ` · ${dur.toFixed(1)}s` : ""}</span>${qaTag}</div>
       <div class="body">
-        <div class="meta">${esc(s.shotType)} · ${esc(s.camera)}${s.effects.length ? " · " + s.effects.join(", ") : ""}${s.transition === "fade" ? " · fade" : ""}${s.characters.length ? "<br>👤 " + s.characters.join(", ") : ""}</div>
+        <div class="meta">${LOOP_ICON[s.loop] ? `<b style="color:var(--paper)">${LOOP_ICON[s.loop]}</b>${s.question ? ` <span title="${esc(s.question)}">${esc(s.question.slice(0, 48))}</span>` : ""}<br>` : ""}${esc(s.shotType)} · ${esc(s.camera)}${s.effects.length ? " · " + s.effects.join(", ") : ""}${s.transition === "fade" ? " · fade" : ""}${s.characters.length ? "<br>👤 " + s.characters.join(", ") : ""}</div>
         <div><label>Narration</label><textarea class="narr" id="n_${s.id}" placeholder="(silent beat)">${esc(s.narration)}</textarea></div>
         <div><label>Panel</label><textarea id="v_${s.id}">${esc(s.visual)}</textarea></div>
         ${audio ? `<audio controls preload="none" src="${audio}"></audio>` : ""}
@@ -388,10 +398,11 @@ function tabCast() {
 function tabSettings() {
   const info = state.info;
   $("#tab").innerHTML = `<div class="grid" style="max-width:980px">
-    <div><label>Script</label><textarea class="script" id="eScript">${esc(info.script)}</textarea></div>
+    <div><label>Script${info.originalScript ? " (rewritten for retention)" : ""}</label><textarea class="script" id="eScript">${esc(info.script)}</textarea></div>
+    ${info.originalScript ? `<details><summary class="muted" style="cursor:pointer">Show original script</summary><pre class="log" style="white-space:pre-wrap;font-family:Georgia,serif;font-size:14px">${esc(info.originalScript)}</pre></details>` : ""}
     <div class="row"><button class="btn" onclick="saveScript()">Save script</button><span class="muted" style="font-size:12px">After changing the script, re-run from <b>analyze</b>.</span></div>
     <h2>Settings</h2>${settingsForm(info.settings || {})}
-    <div class="row"><button class="btn" onclick="saveSettings()">Save settings</button><span class="muted" style="font-size:12px">Look → re-run from style · voice/speed → from narrate · quality → re-run from analyze (or redraw shots) · format/renderer/captions/volume → re-render · camera &amp; FX → re-run from timeline · music choice → Resume.</span></div>
+    <div class="row"><button class="btn" onclick="saveSettings()">Save settings</button><span class="muted" style="font-size:12px">Look → re-run from style · voice/speed → from narrate · quality/rewrite → re-run from analyze · pacing → from storyboard · format/renderer/captions/volume → re-render · camera &amp; FX → re-run from timeline · music choice → Resume.</span></div>
   </div>`;
   musicModeChanged(); qualityChanged();
 }

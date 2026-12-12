@@ -25,7 +25,7 @@ interface Job {
   listeners: Set<http.ServerResponse>;
 }
 
-const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "quality"] as const;
+const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "quality", "pacing", "maxShots", "retentionRewrite"] as const;
 const MUSIC_KEYS = ["musicMode", "musicHint", "music"] as const;
 const AUDIO_EXT = [".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"];
 
@@ -102,6 +102,7 @@ export function createStudio(opts: StudioOptions) {
     return {
       id,
       script: await p.readText("script.txt"),
+      originalScript: p.has("script.original.txt") ? await p.readText("script.original.txt") : null,
       settings: await read("settings.json"),
       stages: await prod.status(),
       bible: await read("story-bible.json"),
@@ -231,12 +232,13 @@ export function createStudio(opts: StudioOptions) {
         case "script": {
           if (job(id).running) throw new HttpError(409, "busy");
           await p.write("script.txt", String(body.script ?? "").trim() + "\n");
+          await p.remove("script.original.txt"); // the saved text becomes the new source
           return json(res, { ok: true, note: "re-run from analyze to apply" });
         }
         case "settings": {
           const old = p.has("settings.json") ? await p.readJson<Record<string, unknown>>("settings.json") : {};
           const next: Record<string, unknown> = { ...old, ...pickSettings(body) };
-          for (const k of ["styleHint", "musicHint", "targetSeconds"]) if (body[k] === "" || body[k] === null) delete next[k];
+          for (const k of ["styleHint", "musicHint", "targetSeconds", "maxShots"]) if (body[k] === "" || body[k] === null) delete next[k];
           if (next.musicMode !== "file") delete next.music;
           await p.writeJson("settings.json", next);
           const musicChanged = MUSIC_KEYS.some((k) => JSON.stringify(old[k]) !== JSON.stringify(next[k]));
@@ -350,6 +352,9 @@ function pickSettings(input: unknown): Partial<StorytellerConfig> {
   if (out.titleCard !== undefined) out.titleCard = Boolean(out.titleCard);
   if (out.qa !== undefined) out.qa = Boolean(out.qa);
   if (out.quality !== undefined && !["low", "medium", "high"].includes(String(out.quality))) delete out.quality;
+  if (out.pacing !== undefined && !["slow", "normal", "fast"].includes(String(out.pacing))) delete out.pacing;
+  if (out.maxShots !== undefined) out.maxShots = Math.max(3, Math.min(120, Number(out.maxShots) || 0)) || null;
+  if (out.retentionRewrite !== undefined) out.retentionRewrite = Boolean(out.retentionRewrite);
   return out as Partial<StorytellerConfig>;
 }
 

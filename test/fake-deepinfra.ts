@@ -101,6 +101,11 @@ export function fakeDeepInfra(opts: { rejectEditModel?: string; failEditOnce?: b
         return json({ choices: [{ message: { content: JSON.stringify({ notes: "", fix: "", ...r }) } }] });
       }
       const sys: string = body.messages[0].content;
+      if (sys.includes("script doctor")) {
+        calls.chat.push("doctor");
+        const orig = String(body.messages[1].content).split('"""')[1]?.trim() ?? "";
+        return json({ choices: [{ message: { content: JSON.stringify({ script: "Watch closely. " + orig }) } }] });
+      }
       const role = sys.includes("music director") ? "music" : sys.includes("story analyst") ? "analyst" : sys.includes("art director") ? "art" : "storyboard";
       calls.chat.push(role);
       const content = role === "analyst" ? BIBLE : role === "art" ? STYLE : role === "music" ? SCORE : BOARD;

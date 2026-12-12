@@ -13,6 +13,7 @@ import { editTimeline } from "./directors/film-editor.js";
 import { renderTimeline } from "./engine/render.js";
 import { renderWithRemotion } from "./engine/remotion.js";
 import { scoreFilm } from "./directors/music-director.js";
+import { rewriteForRetention } from "./directors/script-doctor.js";
 import { mediaDuration } from "./engine/ffmpeg.js";
 import { pool } from "./util.js";
 import type { Cast, NarrationClip, Shot, StoryBible, Storyboard, Style, Timeline, World } from "./types.js";
@@ -141,6 +142,17 @@ export class Production {
     const p = this.project;
     switch (stage) {
       case "analyze": {
+        if (this.cfg.retentionRewrite && !p.has("script.original.txt")) {
+          const original = await p.readText("script.txt");
+          await p.write("script.original.txt", original);
+          const rewritten = await rewriteForRetention(this.di, original);
+          await p.write("script.txt", rewritten + "\n");
+          this.log(`  script rewritten for retention (original kept in script.original.txt)`);
+        } else if (!this.cfg.retentionRewrite && p.has("script.original.txt")) {
+          await p.write("script.txt", await p.readText("script.original.txt"));
+          await p.remove("script.original.txt");
+          this.log("  restored the original script");
+        }
         const bible = await analyzeStory(this.di, await p.readText("script.txt"));
         await p.writeJson("story-bible.json", bible);
         this.log(`  "${bible.title}" — ${bible.characters.length} characters, ${bible.locations.length} locations`);
@@ -159,9 +171,15 @@ export class Production {
         await p.writeJson("world.json", await buildWorld(this.di, p, await this.bible(), await this.style(), this.cfg, this.log));
         break;
       case "storyboard": {
-        const board = await storyboard(this.di, await p.readText("script.txt"), await this.bible(), await this.style(), this.cfg.targetSeconds, this.log);
+        const board = await storyboard(this.di, await p.readText("script.txt"), await this.bible(), await this.style(), {
+          targetSeconds: this.cfg.targetSeconds,
+          pacing: this.cfg.pacing,
+          maxShots: this.cfg.maxShots,
+          speechSpeed: this.cfg.speechSpeed,
+        }, this.log);
         await p.writeJson("storyboard.json", board);
-        this.log(`  ${board.shots.length} shots`);
+        const roles = board.shots.reduce<Record<string, number>>((m, s) => ((m[s.loop] = (m[s.loop] ?? 0) + 1), m), {});
+        this.log(`  ${board.shots.length} shots (${this.cfg.pacing} pacing) · loops: ${Object.entries(roles).map(([k, v]) => `${k} ${v}`).join(", ")}`);
         break;
       }
       case "panels": {
