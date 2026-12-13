@@ -28,6 +28,13 @@ export interface StorytellerConfig {
   imageTimeoutMs: number;
   /** Max image/edit requests in flight at once (a single local GPU wants 1). */
   imageConcurrency: number;
+  /** Panels (and portraits/backgrounds) worked on at once, drawing + art check. On RunPod all of them: every drawing
+   * waits in one queue for the GPU, so the next image is drawn while earlier ones are reviewed. */
+  panelConcurrency: number;
+  /** Art checks (vision calls) running at once. */
+  visionConcurrency: number;
+  /** RunPod/local: while drawing, send a tiny image after this many idle seconds so the worker isn't scaled down (0 = off). */
+  keepWarmSeconds: number;
   /** Reference-guided model (images/edits) for consistent story panels. Empty disables. */
   editModel: string;
   /** TTS model + voice for the single narrator. */
@@ -192,6 +199,10 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     imageBaseUrl: local ? e("STORYTELLER_IMAGE_URL") ?? "http://127.0.0.1:8000" : baseUrl,
     imageApiKey: local ? e("STORYTELLER_IMAGE_KEY") ?? "" : apiKey,
     imageConcurrency: Number(e("STORYTELLER_IMAGE_CONCURRENCY") ?? (local ? 1 : 3)),
+    // RunPod: a panel is ~3 s on the GPU but ~20 s in the art check; queue them all so the GPU never waits for a review
+    panelConcurrency: Number(e("STORYTELLER_PANEL_CONCURRENCY") ?? (local ? 1000 : 3)),
+    visionConcurrency: Number(e("STORYTELLER_VISION_CONCURRENCY") ?? 4),
+    keepWarmSeconds: Number(e("STORYTELLER_KEEP_WARM_S") ?? (local ? 3 : 0)),
     imageWaitMinutes: Number(e("STORYTELLER_IMAGE_WAIT_MINUTES") ?? 60),
     imageFallbackMinutes: Number(e("STORYTELLER_IMAGE_FALLBACK_MINUTES") ?? 0),
     fallbackImageModel: e("STORYTELLER_FALLBACK_IMAGE_MODEL") ?? "black-forest-labs/FLUX-2-klein-4b",

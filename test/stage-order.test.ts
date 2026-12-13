@@ -76,8 +76,12 @@ describe("a full run", () => {
     const at = (s: string) => logs.findIndex((l) => l.startsWith(`▶ [`) && l.includes(` ${s}:`));
     expect(at("storyboard")).toBeGreaterThan(-1);
     expect(at("storyboard")).toBeLessThan(at("cast"));
-    expect(at("cast")).toBeLessThan(at("world"));
-    expect(at("world")).toBeLessThan(at("panels"));
+    // the backgrounds are drawn in the cast stage's queue (the GPU works while portraits are reviewed), so the
+    // world stage, still between cast and panels, finds them done
+    expect(logs.some((l) => l.includes("drawing the backgrounds alongside, in the same queue"))).toBe(true);
+    const world = logs.findIndex((l) => l.includes("world: already done, reusing"));
+    expect(at("cast")).toBeLessThan(world);
+    expect(world).toBeLessThan(at("panels"));
     // the storyboard is finished before the first image call (🖼/🎨 call lines: portrait, background, shot)
     const firstImage = logs.findIndex((l) => /^\s+(🖼|🎨) (portrait|background|shot_)/.test(l));
     expect(firstImage).toBeGreaterThan(-1);

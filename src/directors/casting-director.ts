@@ -15,7 +15,7 @@ export async function castCharacters(
   cfg: StorytellerConfig,
   log: (m: string) => void,
 ): Promise<Cast> {
-  const characters = await pool(bible.characters, cfg.concurrency, async (c) => {
+  const characters = await pool(bible.characters, cfg.panelConcurrency ?? cfg.concurrency, async (c) => {
     const rel = `characters/${c.id}/master.png`;
     if (!project.has(rel)) {
       const draw = (fix?: string) => di.generateImage(masterPortraitPrompt(style, c, fix), "1024x1024", undefined, `portrait ${c.name}`);
@@ -37,7 +37,7 @@ export async function buildWorld(
   cfg: StorytellerConfig,
   log: (m: string) => void,
 ): Promise<World> {
-  const locations = await pool(bible.locations, cfg.concurrency, async (l) => {
+  const locations = await pool(bible.locations, cfg.panelConcurrency ?? cfg.concurrency, async (l) => {
     const rel = `locations/${l.id}.png`;
     if (!project.has(rel)) {
       const draw = (fix?: string) => di.generateImage(locationPrompt(style, l, fix), cfg.imageSize, undefined, `background ${l.name}`);

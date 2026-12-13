@@ -69,6 +69,12 @@ export class DeepInfra {
   /** Called when an image request stalled or dropped and is about to be retried. */
   onImageRetry: (info: { label: string; attempt: number; reason: string }) => void = () => {};
   private imageReadyAt = 0;
+  /** When the last image call finished (keep-warm measures the GPU's idle time from here). */
+  private lastImageAt = 0;
+  private warmTimer: ReturnType<typeof setInterval> | null = null;
+  private warming = false;
+  /** Tiny keep-warm images sent this run. */
+  keepWarmSent = 0;
   private runpod: RunPodStatus | null | undefined;
 
   /** RunPod worker status for the image endpoint, if it is a RunPod endpoint (else null). */
@@ -83,6 +89,7 @@ export class DeepInfra {
   /** Stop: no new API calls start; the one in flight finishes, then the run ends with StoppedError. */
   stop() {
     this.stopped = true;
+    this.keepWarm(false);
   }
   private checkStopped() {
     if (this.stopped) throw new StoppedError();
@@ -96,6 +103,7 @@ export class DeepInfra {
   ) {
     this.fetch = fetchImpl ?? globalThis.fetch.bind(globalThis);
     this.imageSlots = new Semaphore(Math.max(1, cfg.imageConcurrency || 1));
+    this.visionSlots = new Semaphore(Math.max(1, cfg.visionConcurrency || 4));
     if (!cfg.apiKey) throw new Error("Missing DeepInfra key: set DEEPINFRA_API_KEY");
   }
 
@@ -105,6 +113,7 @@ export class DeepInfra {
 
   /** Limits concurrent image/edit calls (a local GPU draws one at a time). */
   private imageSlots: Semaphore;
+  private visionSlots: Semaphore;
 
   private async request(
     path: string,
@@ -212,7 +221,17 @@ export class DeepInfra {
   }
 
   /** Vision model that must answer JSON matching `schema`. Images are JPEG/PNG bytes, labelled in order. */
+  /** Art checks run in parallel (while the GPU draws the next images), a few at a time. */
   async visionJSON<T extends z.ZodTypeAny>(
+    system: string,
+    parts: (string | { label: string; image: Buffer; mime?: string })[],
+    schema: T,
+    opts: { model?: string; attempts?: number; label?: string } = {},
+  ): Promise<z.infer<T>> {
+    return this.visionSlots.run(() => this.visionJSONOnce(system, parts, schema, opts));
+  }
+
+  private async visionJSONOnce<T extends z.ZodTypeAny>(
     system: string,
     parts: (string | { label: string; image: Buffer; mime?: string })[],
     schema: T,
@@ -358,13 +377,65 @@ export class DeepInfra {
     }
   }
 
+  private async imageCall<T>(fn: () => Promise<T>): Promise<T> {
+    return this.imageSlots.run(async () => {
+      try {
+        return await fn();
+      } finally {
+        this.lastImageAt = Date.now();
+      }
+    });
+  }
+
+  /**
+   * RunPod scales a worker down after its idle timeout (5 s by default). Image stages queue ALL their drawings at
+   * once, so the GPU draws the next image while earlier ones are in the art check, and never idles while there is
+   * real work. Only at the END of a stage, when everything left is waiting for a review (which may still ask for a
+   * redraw), can it go idle: then, after cfg.keepWarmSeconds without an image call, a tiny 1-step 256 px image
+   * (a fraction of a second of GPU time) keeps the worker alive. The pipeline turns this on for image stages only.
+   */
+  keepWarm(on: boolean) {
+    const c = this.cfg;
+    if (!on || c.imageProvider !== "local" || !(c.keepWarmSeconds > 0)) {
+      if (this.warmTimer) clearInterval(this.warmTimer);
+      this.warmTimer = null;
+      return;
+    }
+    if (this.warmTimer) return;
+    this.warmTimer = setInterval(() => void this.warmTick(), 1000);
+    (this.warmTimer as { unref?: () => void }).unref?.();
+  }
+
+  private async warmTick() {
+    const c = this.cfg;
+    if (this.stopped || this.warming || c.imageProvider !== "local" || this.imageSlots.busy || this.imageReadyWait) return;
+    if (!this.imageReadyAt) return; // the worker has not come up in this run yet: ensureImageServer handles that
+    if (Date.now() - this.lastImageAt < c.keepWarmSeconds * 1000) return;
+    this.warming = true;
+    try {
+      const t = this.imageTarget;
+      await this.fetch(this.url(t.genPath, t.base), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(t.key ? { Authorization: `Bearer ${t.key}` } : {}) },
+        body: JSON.stringify({ model: c.imageModel, prompt: "keep warm", size: "256x256", n: 1, steps: 1, response_format: "b64_json" }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      this.keepWarmSent++;
+    } catch {
+      // best effort: a real image call will notice a dead worker and wait properly
+    } finally {
+      this.lastImageAt = Date.now();
+      this.warming = false;
+    }
+  }
+
   /** Text-to-image. Returns PNG/JPEG bytes. */
   async generateImage(prompt: string, size: string, modelOverride?: string, label = "image"): Promise<Buffer> {
     await this.ensureImageServer();
     // resolved after the wait: a run that fell back to DeepInfra must use the DeepInfra model name
     const model = modelOverride ?? this.cfg.imageModel;
     const t = this.imageTarget;
-    return this.imageSlots.run(() =>
+    return this.imageCall(() =>
       this.timed("image", model, label, async () => {
         const res = await this.request(
           t.genPath,
@@ -387,7 +458,7 @@ export class DeepInfra {
     const model = modelOverride ?? this.cfg.editModel;
     const t = this.imageTarget;
     try {
-      return await this.imageSlots.run(() =>
+      return await this.imageCall(() =>
         this.timed("edit", model, label, async () => ({ value: await this.editImageOnce(reference, prompt, size, model, t), note: size })),
       );
     } catch (e) {
@@ -544,6 +615,10 @@ export class Semaphore {
   private queue: (() => void)[] = [];
   private active = 0;
   constructor(private max: number) {}
+  /** Something is running or waiting. */
+  get busy() {
+    return this.active > 0 || this.queue.length > 0;
+  }
   async run<T>(fn: () => Promise<T>): Promise<T> {
     if (this.active >= this.max) await new Promise<void>((r) => this.queue.push(r));
     this.active++;

@@ -194,6 +194,12 @@ switches it per film; it starts ticked whenever a URL is set (set `STORYTELLER_I
 start unticked), and is greyed out until a URL is set. The CLI follows the same default.
 The URL and key only apply to films that use local/RunPod images, so DeepInfra films stay on DeepInfra.
 
+**Keeping the GPU busy:** on RunPod, every drawing of a stage (all portraits and backgrounds together, then all
+panels) goes into one queue at once. The GPU draws the next image while earlier ones are in the art check, so it never
+sits idle waiting for a review. Only at the end of a stage, when everything left is waiting for a review that may still
+ask for a redraw, does a tiny 1-step 256 px image go out every `STORYTELLER_KEEP_WARM_S` (3) seconds so RunPod doesn't
+shut the worker down in between (`0` turns this off). Art checks run 4 at a time (`STORYTELLER_VISION_CONCURRENCY`).
+
 **Waiting for the GPU:** before drawing, storyteller checks the server's `/ping` (200 ready, 204 loading, no answer =
 no worker yet). While it waits, the log says so every 30 s and the studio shows a live badge, e.g.
 *⏳ Waiting for a GPU worker on RunPod (none free yet) · 2:15*, then *RunPod worker starting: loading the models*.

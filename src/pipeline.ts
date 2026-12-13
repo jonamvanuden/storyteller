@@ -26,6 +26,9 @@ import type { Cast, NarrationClip, Shot, StoryBible, Storyboard, Style, Timeline
 export const STAGES = ["analyze", "style", "storyboard", "cast", "world", "panels", "narrate", "timeline", "music", "render"] as const;
 export type Stage = (typeof STAGES)[number];
 
+/** Stages that draw on the image server. */
+const IMAGE_STAGES: Stage[] = ["cast", "world", "panels"];
+
 /** What each stage writes. A stage is skipped when its output exists (resumable). */
 const OUTPUT: Record<Stage, string> = {
   analyze: "story-bible.json",
@@ -280,7 +283,17 @@ export class Production {
       this.log(`▶ ${n} ${stage}: ${STAGE_INFO[stage]}`);
       this.onStage(stage);
       const ts = Date.now();
-      await this.stage(stage);
+      // tiny keep-warm images only while an image stage waits on its last reviews (see DeepInfra.keepWarm)
+      const drawing = IMAGE_STAGES.includes(stage);
+      const warmBefore = drawing ? this.di.keepWarmSent : 0;
+      if (drawing) this.di.keepWarm(true);
+      try {
+        await this.stage(stage);
+      } finally {
+        if (drawing) this.di.keepWarm(false);
+      }
+      const warmed = drawing ? this.di.keepWarmSent - warmBefore : 0;
+      if (warmed) this.log(`  ♨ kept the RunPod worker warm with ${warmed} tiny image${warmed === 1 ? "" : "s"} while the last reviews ran`);
       this.log(`✓ ${n} ${stage} done in ${fmtTime(Date.now() - ts)}`);
     }
     this.summary(Date.now() - t0);
@@ -361,9 +374,19 @@ export class Production {
         break;
       }
       case "cast": {
-        const cast = await castCharacters(this.di, p, await this.bible(), await this.style(), this.cfg, this.log);
+        // the backgrounds don't depend on the cast: draw them in the same queue, so the GPU has work while portraits are reviewed
+        const worldToo = !p.has(OUTPUT.world);
+        if (worldToo) this.log("  drawing the backgrounds alongside, in the same queue");
+        const [cast, world] = await Promise.all([
+          castCharacters(this.di, p, await this.bible(), await this.style(), this.cfg, this.log),
+          worldToo ? buildWorld(this.di, p, await this.bible(), await this.style(), this.cfg, this.log) : Promise.resolve(null),
+        ]);
         await p.writeJson("cast.json", cast);
         this.log(`  ${cast.characters.length} character portraits ready: ${cast.characters.map((c) => c.name).join(", ") || "none"}`);
+        if (world) {
+          await p.writeJson("world.json", world);
+          this.log(`  ${world.locations.length} location references ready`);
+        }
         break;
       }
       case "world": {
@@ -396,7 +419,8 @@ export class Production {
         let done = 0;
         const todo = board.shots.filter((s) => !p.has(`shots/${s.id}.png`)).length;
         const before = { ...this.stats.qa, belowStandard: [...this.stats.qa.belowStandard], reasons: { ...this.stats.qa.reasons } };
-        await pool(board.shots, this.cfg.concurrency, async (shot) => {
+        // On RunPod every panel is queued at once: the GPU draws the next one while earlier ones are reviewed
+        await pool(board.shots, this.cfg.panelConcurrency ?? this.cfg.concurrency, async (shot) => {
           if (p.has(`shots/${shot.id}.png`)) return;
           this.log(`  ✏ ${shot.id}: ${clip(shot.visual, 90)}`);
           await this.drawShot(shot, ctx);
