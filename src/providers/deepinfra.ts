@@ -297,6 +297,8 @@ export class DeepInfra {
     c.imageApiKey = c.apiKey;
     c.imageModel = c.fallbackImageModel;
     c.editModel = c.fallbackImageModel;
+    // the extra RunPod redraws would now be paid DeepInfra images
+    if (c.qaRetriesCloud !== undefined) c.qaRetries = Math.min(c.qaRetries, c.qaRetriesCloud);
     this.imageSlots = new Semaphore(3);
   }
 

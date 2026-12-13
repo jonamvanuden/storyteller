@@ -50,6 +50,8 @@ export interface StorytellerConfig {
   qaModel: string;
   /** Extra drawing attempts per panel when the check fails. */
   qaRetries: number;
+  /** Redraws to fall back to if a RunPod run switches to DeepInfra mid-film (each DeepInfra image costs money). */
+  qaRetriesCloud?: number;
   /** Minimum score (0-10) to accept a panel. */
   qaThreshold: number;
   /** "remotion" (dynamic, default) or "ffmpeg" (fast, simple). Remotion falls back to ffmpeg on error. */
@@ -156,6 +158,9 @@ export function defaultImageProvider(env: NodeJS.ProcessEnv = process.env): "dee
   return env.STORYTELLER_IMAGE_URL?.trim() ? "local" : "deepinfra";
 }
 
+/** Art-check redraws per panel when images run on your own RunPod / local server. */
+export const RUNPOD_QA_RETRIES = 7;
+
 export function loadConfig(overrides: Partial<StorytellerConfig> = {}): StorytellerConfig {
   const env = process.env;
   const o = stripUndefined(overrides);
@@ -204,7 +209,9 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     captions: true,
     qa: e("STORYTELLER_QA") !== undefined ? env.STORYTELLER_QA !== "0" : preset.qa,
     qaModel: e("STORYTELLER_QA_MODEL") ?? preset.qaModel,
-    qaRetries: Number(e("STORYTELLER_QA_RETRIES") ?? preset.qaRetries),
+    // RunPod images cost a fraction of a cent, so the art check may redraw a panel up to 7 times there
+    qaRetries: Number(e("STORYTELLER_QA_RETRIES") ?? (local ? Math.max(preset.qaRetries, RUNPOD_QA_RETRIES) : preset.qaRetries)),
+    qaRetriesCloud: Number(e("STORYTELLER_QA_RETRIES") ?? preset.qaRetries),
     qaThreshold: 7,
     engine: (e("STORYTELLER_ENGINE") as "remotion" | "ffmpeg" | undefined) ?? "remotion",
     titleCard: true,

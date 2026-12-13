@@ -156,6 +156,8 @@ Every run prints a header (style, quality, models), then for each step what it's
 | Rough cost | $0.10–0.20 / min | $0.30–0.50 / min | $0.40–0.70 / min |
 
 Narrator (Kokoro) and music (ACE-Step) are the same in every preset. Any single model can still be overridden.
+With RunPod (local) images, the art check gets up to 7 redraws per panel (`STORYTELLER_QA_RETRIES` overrides); if a run
+falls back to DeepInfra it drops back to the preset's count, since those images are paid per image.
 
 ## Models (override via flags or env)
 

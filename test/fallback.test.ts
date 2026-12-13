@@ -49,6 +49,16 @@ describe("no RunPod GPU: finish the run on DeepInfra", () => {
     expect(seen.pings).toBe(pingsAfter); // no more waiting for RunPod
   });
 
+  it("RunPod gets 7 art-check redraws per panel; a switch to DeepInfra drops back to the paid default", async () => {
+    const cfg = loadConfig(runpodCfg({ quality: "high", imageFallbackMinutes: 0.0005 }));
+    expect(cfg.qaRetries).toBe(7);
+    expect(loadConfig({ apiKey: "k", quality: "high" }).qaRetries).toBe(3); // DeepInfra unchanged
+    const { fetchImpl } = endpoints(["hang"]);
+    const di = new DeepInfra(cfg, fetchImpl);
+    await di.generateImage("a", "768x1344");
+    expect(cfg.qaRetries).toBe(3);
+  });
+
   it("does not switch while a worker is up and only loading the models", async () => {
     const { fetchImpl, seen } = endpoints([204, 204, 204, 200]);
     const di = new DeepInfra(loadConfig(runpodCfg({ imageFallbackMinutes: 0.0000001 })), fetchImpl);
