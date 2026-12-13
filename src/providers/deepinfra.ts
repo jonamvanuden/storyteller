@@ -66,11 +66,16 @@ export class DeepInfra {
   onFallback: (minutes: number) => void = () => {};
   /** Called while image calls wait for the image server, and with null once it is ready. */
   onWait: (w: ImageWait | null) => void = () => {};
+  /** A line for the film log (e.g. the art check switched to its fallback model). */
+  onNote: (line: string) => void = () => {};
+  private visionMainDownUntil = 0;
   /** Called when an image request stalled or dropped and is about to be retried. */
   onImageRetry: (info: { label: string; attempt: number; reason: string }) => void = () => {};
   private imageReadyAt = 0;
   /** When the last image call finished (keep-warm measures the GPU's idle time from here). */
   private lastImageAt = 0;
+  /** When the last REAL image call finished (keep-warm gives up some time after this). */
+  private lastRealImageAt = 0;
   private warmTimer: ReturnType<typeof setInterval> | null = null;
   private warming = false;
   /** Tiny keep-warm images sent this run. */
@@ -122,12 +127,14 @@ export class DeepInfra {
     target: { base: string; key: string; name: string; timeoutMs?: number; beforeRetry?: (attempt: number, err: unknown) => Promise<void> } = { base: this.cfg.baseUrl, key: this.cfg.apiKey, name: "DeepInfra" },
   ): Promise<Response> {
     let lastErr: unknown;
+    // every call has a time limit: a DeepInfra model that hangs (seen: an art check stuck 8 minutes) is cut off and retried
+    const timeoutMs = target.timeoutMs ?? this.defaultTimeout(path);
     for (let i = 0; i < attempts; i++) {
       this.checkStopped();
       try {
         const res = await this.fetch(this.url(path, target.base), {
           ...init,
-          ...(target.timeoutMs ? { signal: AbortSignal.timeout(target.timeoutMs) } : {}),
+          ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
           headers: { ...(target.key ? { Authorization: `Bearer ${target.key}` } : {}), ...(init.headers ?? {}) },
         });
         if (res.ok) return res;
@@ -153,6 +160,16 @@ export class DeepInfra {
     throw lastErr;
   }
 
+  /** Time limit per DeepInfra call type (ms). */
+  private defaultTimeout(path: string): number {
+    const c = this.cfg;
+    if (path.includes("/chat/completions")) return c.llmTimeoutMs ?? 300_000;
+    if (c.musicModel && path.includes(c.musicModel)) return 600_000; // a long score takes minutes
+    if (path.includes("/audio/speech") || (c.ttsModel && path.includes(c.ttsModel))) return 120_000;
+    if (path.includes("/images/")) return 180_000;
+    return 300_000;
+  }
+
   private async timed<T>(kind: CallEvent["kind"], model: string, label: string, fn: () => Promise<{ value: T } & Partial<CallEvent>>): Promise<T> {
     const t = Date.now();
     try {
@@ -165,7 +182,7 @@ export class DeepInfra {
     }
   }
 
-  async chat(messages: ChatMessage[], opts: { json?: boolean; temperature?: number; maxTokens?: number; model?: string; label?: string; kind?: "llm" | "vision" } = {}) {
+  async chat(messages: ChatMessage[], opts: { json?: boolean; temperature?: number; maxTokens?: number; model?: string; label?: string; kind?: "llm" | "vision"; timeoutMs?: number; attempts?: number } = {}) {
     const model = opts.model ?? this.cfg.llmModel;
     return this.timed(opts.kind ?? "llm", model, opts.label ?? "chat", async () => {
     const res = await this.request("/v1/openai/chat/completions", {
@@ -178,7 +195,7 @@ export class DeepInfra {
         max_tokens: opts.maxTokens ?? 8000,
         ...(opts.json ? { response_format: { type: "json_object" } } : {}),
       }),
-    });
+    }, opts.attempts ?? 4, { base: this.cfg.baseUrl, key: this.cfg.apiKey, name: "DeepInfra", timeoutMs: opts.timeoutMs });
     const data = (await res.json()) as {
       choices: { message: { content: string } }[];
       usage?: { prompt_tokens?: number; completion_tokens?: number; estimated_cost?: number };
@@ -228,7 +245,22 @@ export class DeepInfra {
     schema: T,
     opts: { model?: string; attempts?: number; label?: string } = {},
   ): Promise<z.infer<T>> {
-    return this.visionSlots.run(() => this.visionJSONOnce(system, parts, schema, opts));
+    return this.visionSlots.run(async () => {
+      const main = opts.model ?? this.cfg.qaModel;
+      const fb = this.cfg.qaFallbackModel;
+      const canFall = Boolean(fb && fb !== main);
+      const fbOpts = { ...opts, model: fb, label: `${opts.label ?? "vision"} (fallback model)` };
+      // the big model failed recently: go straight to the faster one for a while instead of waiting on it again
+      if (canFall && Date.now() < this.visionMainDownUntil) return this.visionJSONOnce(system, parts, schema, fbOpts);
+      try {
+        return await this.visionJSONOnce(system, parts, schema, { ...opts, model: main });
+      } catch (e) {
+        if (!canFall || e instanceof StoppedError) throw e;
+        this.visionMainDownUntil = Date.now() + VISION_FALLBACK_MS;
+        this.onNote(`  ↪ art check: ${shortName(main)} did not answer (${(e as Error).message.slice(0, 80)}); using ${shortName(fb!)} for the next ${VISION_FALLBACK_MS / 60_000} min`);
+        return this.visionJSONOnce(system, parts, schema, fbOpts);
+      }
+    });
   }
 
   private async visionJSONOnce<T extends z.ZodTypeAny>(
@@ -251,7 +283,8 @@ export class DeepInfra {
     ];
     let lastError = "";
     for (let i = 0; i < (opts.attempts ?? 2); i++) {
-      const raw = await this.chat(messages, { temperature: 0.1, maxTokens: 800, model: opts.model ?? this.cfg.qaModel, kind: "vision", label: opts.label ?? "vision" });
+      // a review normally takes 15-20 s: cut it off after cfg.visionTimeoutMs, one retry
+      const raw = await this.chat(messages, { temperature: 0.1, maxTokens: 800, model: opts.model ?? this.cfg.qaModel, kind: "vision", label: opts.label ?? "vision", timeoutMs: this.cfg.visionTimeoutMs ?? 90_000, attempts: 2 });
       try {
         const parsed = schema.safeParse(extractJson(raw));
         if (parsed.success) return parsed.data;
@@ -382,7 +415,7 @@ export class DeepInfra {
       try {
         return await fn();
       } finally {
-        this.lastImageAt = Date.now();
+        this.lastImageAt = this.lastRealImageAt = Date.now();
       }
     });
   }
@@ -411,6 +444,8 @@ export class DeepInfra {
     if (this.stopped || this.warming || c.imageProvider !== "local" || this.imageSlots.busy || this.imageReadyWait) return;
     if (!this.imageReadyAt) return; // the worker has not come up in this run yet: ensureImageServer handles that
     if (Date.now() - this.lastImageAt < c.keepWarmSeconds * 1000) return;
+    // a review that hangs must not keep a paid GPU alive: give up after keepWarmMaxSeconds without real work
+    if (Date.now() - this.lastRealImageAt > (c.keepWarmMaxSeconds ?? 120) * 1000) return;
     this.warming = true;
     try {
       const t = this.imageTarget;
@@ -633,6 +668,9 @@ export class Semaphore {
 
 /** A server that answered within this window is assumed still up (RunPod keeps an idle worker ~60 s). */
 const READY_TTL_MS = 45_000;
+/** After the main art-check model fails, use the fallback model this long before trying the main one again. */
+const VISION_FALLBACK_MS = 5 * 60_000;
+const shortName = (m: string) => m.split("/").pop() ?? m;
 const PING_TIMEOUT_MS = 15_000;
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

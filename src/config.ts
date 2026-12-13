@@ -55,6 +55,13 @@ export interface StorytellerConfig {
   /** Continuity supervisor: a vision model checks every panel and triggers redraws. */
   qa: boolean;
   qaModel: string;
+  /** Faster vision model the art check switches to when qaModel times out or fails (empty = none). */
+  qaFallbackModel?: string;
+  /** DeepInfra time limits (ms) per call; a call that takes longer is cut off and retried. */
+  llmTimeoutMs?: number;
+  visionTimeoutMs?: number;
+  /** RunPod keep-warm: stop after this many seconds without a real image (a review that hangs shouldn't cost GPU time). */
+  keepWarmMaxSeconds?: number;
   /** Extra drawing attempts per panel when the check fails. */
   qaRetries: number;
   /** Redraws to fall back to if a RunPod run switches to DeepInfra mid-film (each DeepInfra image costs money). */
@@ -220,6 +227,10 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     captions: true,
     qa: e("STORYTELLER_QA") !== undefined ? env.STORYTELLER_QA !== "0" : preset.qa,
     qaModel: e("STORYTELLER_QA_MODEL") ?? preset.qaModel,
+    qaFallbackModel: e("STORYTELLER_QA_FALLBACK_MODEL") ?? "Qwen/Qwen3-VL-30B-A3B-Instruct",
+    llmTimeoutMs: Number(e("STORYTELLER_LLM_TIMEOUT_S") ?? 300) * 1000,
+    visionTimeoutMs: Number(e("STORYTELLER_VISION_TIMEOUT_S") ?? 90) * 1000,
+    keepWarmMaxSeconds: Number(e("STORYTELLER_KEEP_WARM_MAX_S") ?? 120),
     // RunPod images cost a fraction of a cent, so the art check may redraw a panel up to 7 times there
     qaRetries: Number(e("STORYTELLER_QA_RETRIES") ?? (local ? Math.max(preset.qaRetries, RUNPOD_QA_RETRIES) : preset.qaRetries)),
     qaRetriesCloud: Number(e("STORYTELLER_QA_RETRIES") ?? preset.qaRetries),

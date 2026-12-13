@@ -198,7 +198,13 @@ The URL and key only apply to films that use local/RunPod images, so DeepInfra f
 panels) goes into one queue at once. The GPU draws the next image while earlier ones are in the art check, so it never
 sits idle waiting for a review. Only at the end of a stage, when everything left is waiting for a review that may still
 ask for a redraw, does a tiny 1-step 256 px image go out every `STORYTELLER_KEEP_WARM_S` (3) seconds so RunPod doesn't
-shut the worker down in between (`0` turns this off). Art checks run 4 at a time (`STORYTELLER_VISION_CONCURRENCY`).
+shut the worker down in between (`0` turns this off), for at most `STORYTELLER_KEEP_WARM_MAX_S` (120) seconds after the
+last real image, so a review that hangs doesn't keep a paid GPU alive. Art checks run 4 at a time (`STORYTELLER_VISION_CONCURRENCY`).
+
+**Time limits:** every DeepInfra call is cut off and retried when it hangs: an art check after `STORYTELLER_VISION_TIMEOUT_S`
+(90, one retry), story/storyboard calls after `STORYTELLER_LLM_TIMEOUT_S` (300), voice after 2 min, images after 3 min, music
+after 10 min. If the art-check model (Qwen3-VL-235B on high) fails, the check switches to `STORYTELLER_QA_FALLBACK_MODEL`
+(Qwen3-VL-30B) for the next 5 minutes, then tries the big one again.
 
 **Waiting for the GPU:** before drawing, storyteller checks the server's `/ping` (200 ready, 204 loading, no answer =
 no worker yet). While it waits, the log says so every 30 s and the studio shows a live badge, e.g.

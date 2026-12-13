@@ -176,6 +176,7 @@ export class Production {
       this._di = new DeepInfra(this.cfg, this.fetchImpl);
       this._di.onEvent = (e) => this.onCall(e);
       this._di.onWait = (w) => this.onImageWait(w);
+      this._di.onNote = (line) => this.log(line);
       this._di.onImageRetry = ({ attempt, reason }) =>
         this.log(`  ↻ image server: request stalled (${reason}), checking the worker and retrying (${attempt + 1}/3)`);
       this._di.onFallback = (min) => {
