@@ -171,7 +171,7 @@ export class Production {
     const c = this.cfg;
     const art = getArtStyle(c.artStyle);
     this.log(`🎬 ${this.project.id} · art style ${art.label} · quality ${c.quality} · pacing ${c.pacing} · ${c.width}×${c.height} · renderer ${c.engine}`);
-    this.log(`   models: director ${shortModel(c.llmModel)} · images ${shortModel(c.imageModel)} · characters ${c.editModel ? shortModel(c.editModel) : "off"} · voice ${shortModel(c.ttsModel)} (${c.voice}) · music ${c.musicMode === "ai" ? shortModel(c.musicModel) : c.musicMode} · art check ${c.qa ? `${shortModel(c.qaModel)}, ${c.qaRetries} redraws` : "off"}`);
+    this.log(`   models: director ${shortModel(c.llmModel)} · images ${shortModel(c.imageModel)}${c.imageProvider === "local" ? ` (local @ ${c.imageBaseUrl})` : ""} · characters ${c.editModel ? shortModel(c.editModel) : "off"} · voice ${shortModel(c.ttsModel)} (${c.voice}) · music ${c.musicMode === "ai" ? shortModel(c.musicModel) : c.musicMode} · art check ${c.qa ? `${shortModel(c.qaModel)}, ${c.qaRetries} redraws` : "off"}`);
   }
 
   private summary(ms: number) {

@@ -135,6 +135,22 @@ Narrator (Kokoro) and music (ACE-Step) are the same in every preset. Any single 
 | `STORYTELLER_QA_MODEL` | from the quality preset (`STORYTELLER_QA=0` or `--no-qa` to disable) |
 | `STORYTELLER_VOICE` | `auto` (male `am_michael` / female `af_heart`, chosen from the story) |
 
+### Local images
+
+Run the image model on your own GPU (e.g. FLUX.2 Klein 4B) and keep everything else on DeepInfra:
+
+```bash
+STORYTELLER_IMAGE_PROVIDER=local STORYTELLER_IMAGE_URL=http://127.0.0.1:8000 storyteller make script.txt
+# or
+storyteller make script.txt --image-url http://127.0.0.1:8000
+```
+
+The server must speak the OpenAI images API: `POST /v1/images/generations` (JSON: `model, prompt, size, n, response_format`)
+and `POST /v1/images/edits` (multipart with an `image` reference) for character-consistent panels, answering with
+`data[0].b64_json` or `data[0].url`. One model (`STORYTELLER_LOCAL_IMAGE_MODEL`, default `flux2-klein-4b`) does both.
+Image calls are queued one at a time (`STORYTELLER_IMAGE_CONCURRENCY=1`) so a single GPU isn't flooded; the rest of
+the pipeline still runs in parallel. Set `STORYTELLER_EDIT_FALLBACK_MODEL` to let a failed local edit retry on DeepInfra.
+
 If a reference-guided edit fails (e.g. the model doesn't support `images/edits`), that panel falls back to
 text-to-image with the character's written description, and a warning is logged.
 

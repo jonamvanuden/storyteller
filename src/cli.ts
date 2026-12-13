@@ -22,7 +22,7 @@ Usage
 Stages: ${STAGES.join(" → ")}
 
 Options
-  --quality low|medium|high  model set: low = fast drafts, medium = balanced (default), high = FLUX.2 Pro + strict art check
+  --quality low|medium|high  model set: low = fast drafts, medium = balanced (default), high = FLUX.2 Klein 4B + strict art check
   --art-style <id>         manga (default) | stick | comic | anime | storybook | noir | pixel | custom
   --style "<details>"      style details, e.g. "black and white with red accents" (required for custom)
   --music <file>           use your own background track instead of the AI score
@@ -43,6 +43,8 @@ Options
   --no-qa                  skip the continuity supervisor (vision check + redraw of off-style panels)
   --qa-retries <n>         redraws per failed panel, default 2
   --concurrency <n>        parallel API calls, default 3
+  --local-images           draw images on your own OpenAI-compatible image server (STORYTELLER_IMAGE_URL, default http://127.0.0.1:8000)
+  --image-url <url>        image server URL (implies --local-images)
   --llm <model> --image-model <model> --edit-model <model|none> --tts <model> --music-model <model>
 
 Env: DEEPINFRA_API_KEY (required for generation stages), read from the shell or a .env file
@@ -79,6 +81,8 @@ async function main() {
       concurrency: { type: "string" },
       llm: { type: "string" },
       "image-model": { type: "string" },
+      "local-images": { type: "boolean" },
+      "image-url": { type: "string" },
       "edit-model": { type: "string" },
       tts: { type: "string" },
       "music-model": { type: "string" },
@@ -122,6 +126,8 @@ async function main() {
     concurrency: num(v.concurrency),
     llmModel: v.llm,
     imageModel: v["image-model"],
+    imageProvider: v["local-images"] || v["image-url"] ? "local" : undefined,
+    imageBaseUrl: v["image-url"],
     editModel: v["edit-model"] === "none" ? "" : v["edit-model"],
     ttsModel: v.tts,
     musicModel: v["music-model"],

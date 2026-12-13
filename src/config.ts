@@ -9,6 +9,14 @@ export interface StorytellerConfig {
   llmModel: string;
   /** Text-to-image model for master references and fallback panels. */
   imageModel: string;
+  /** Where images and edits are drawn: "deepinfra" (cloud) or "local" (your own OpenAI-compatible image server). */
+  imageProvider: "deepinfra" | "local";
+  /** Base URL of the image server. DeepInfra's API by default; e.g. http://127.0.0.1:8000 for a local server. */
+  imageBaseUrl: string;
+  /** Bearer key for the image server (DeepInfra key by default; usually empty for local). */
+  imageApiKey: string;
+  /** Max image/edit requests in flight at once (a single local GPU wants 1). */
+  imageConcurrency: number;
   /** Reference-guided model (images/edits) for consistent story panels. Empty disables. */
   editModel: string;
   /** TTS model + voice for the single narrator. */
@@ -131,15 +139,26 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
   const height = o.height ?? 1920;
   const orientation: Orientation = width < height ? "vertical" : width > height ? "landscape" : "square";
   const e = (k: string) => (env[k] === undefined || env[k] === "" ? undefined : env[k]);
+  const imageProvider = (o.imageProvider ?? (e("STORYTELLER_IMAGE_PROVIDER") === "local" ? "local" : "deepinfra")) as "deepinfra" | "local";
+  const local = imageProvider === "local";
+  const apiKey = env.DEEPINFRA_API_KEY ?? env.DEEPINFRA_TOKEN ?? "";
+  const baseUrl = env.DEEPINFRA_BASE_URL ?? "https://api.deepinfra.com";
+  // A local server usually serves one model; it is used for both text-to-image and reference edits.
+  const localModel = e("STORYTELLER_LOCAL_IMAGE_MODEL") ?? "flux2-klein-4b";
 
   const cfg: StorytellerConfig = {
-    apiKey: env.DEEPINFRA_API_KEY ?? env.DEEPINFRA_TOKEN ?? "",
-    baseUrl: env.DEEPINFRA_BASE_URL ?? "https://api.deepinfra.com",
+    apiKey,
+    baseUrl,
     quality,
     llmModel: e("STORYTELLER_LLM_MODEL") ?? preset.llmModel,
-    imageModel: e("STORYTELLER_IMAGE_MODEL") ?? preset.imageModel,
-    editModel: env.STORYTELLER_EDIT_MODEL ?? preset.editModel,
-    editFallbackModel: env.STORYTELLER_EDIT_FALLBACK_MODEL ?? preset.editFallbackModel,
+    imageModel: e("STORYTELLER_IMAGE_MODEL") ?? (local ? localModel : preset.imageModel),
+    editModel: env.STORYTELLER_EDIT_MODEL ?? (local ? localModel : preset.editModel),
+    // Local stays fully local unless a (DeepInfra) fallback is set explicitly.
+    editFallbackModel: env.STORYTELLER_EDIT_FALLBACK_MODEL ?? (local ? "" : preset.editFallbackModel),
+    imageProvider,
+    imageBaseUrl: e("STORYTELLER_IMAGE_URL") ?? (local ? "http://127.0.0.1:8000" : baseUrl),
+    imageApiKey: e("STORYTELLER_IMAGE_KEY") ?? (local ? "" : apiKey),
+    imageConcurrency: Number(e("STORYTELLER_IMAGE_CONCURRENCY") ?? (local ? 1 : 3)),
     ttsModel: e("STORYTELLER_TTS_MODEL") ?? "hexgrad/Kokoro-82M",
     voice: e("STORYTELLER_VOICE") ?? "auto",
     speechSpeed: Number(e("STORYTELLER_SPEECH_SPEED") ?? 1),

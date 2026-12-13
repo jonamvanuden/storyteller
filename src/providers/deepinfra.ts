@@ -48,24 +48,28 @@ export class DeepInfra {
     fetchImpl?: FetchLike,
   ) {
     this.fetch = fetchImpl ?? globalThis.fetch.bind(globalThis);
+    this.imageSlots = new Semaphore(Math.max(1, cfg.imageConcurrency || 1));
     if (!cfg.apiKey) throw new Error("Missing DeepInfra key: set DEEPINFRA_API_KEY");
   }
 
-  private url(path: string) {
-    return this.cfg.baseUrl.replace(/\/$/, "") + path;
+  private url(path: string, base = this.cfg.baseUrl) {
+    return base.replace(/\/$/, "") + path;
   }
 
-  private async request(path: string, init: RequestInit, attempts = 4): Promise<Response> {
+  /** Limits concurrent image/edit calls (a local GPU draws one at a time). */
+  private imageSlots: Semaphore;
+
+  private async request(path: string, init: RequestInit, attempts = 4, target: { base: string; key: string; name: string } = { base: this.cfg.baseUrl, key: this.cfg.apiKey, name: "DeepInfra" }): Promise<Response> {
     let lastErr: unknown;
     for (let i = 0; i < attempts; i++) {
       try {
-        const res = await this.fetch(this.url(path), {
+        const res = await this.fetch(this.url(path, target.base), {
           ...init,
-          headers: { Authorization: `Bearer ${this.cfg.apiKey}`, ...(init.headers ?? {}) },
+          headers: { ...(target.key ? { Authorization: `Bearer ${target.key}` } : {}), ...(init.headers ?? {}) },
         });
         if (res.ok) return res;
         const body = await res.text();
-        const err = new DeepInfraError(`DeepInfra ${path} → HTTP ${res.status}: ${body.slice(0, 400)}`, res.status, body);
+        const err = new DeepInfraError(`${target.name} ${path} → HTTP ${res.status}: ${body.slice(0, 400)}`, res.status, body);
         if (res.status === 429 || res.status >= 500) {
           lastErr = err;
           await sleep(1000 * 2 ** i);
@@ -182,30 +186,59 @@ export class DeepInfra {
     throw new Error(`vision model did not return valid JSON: ${lastError}`);
   }
 
+  /** Image server: DeepInfra (cloud) or a local OpenAI-compatible server. */
+  private get imageTarget() {
+    const local = this.cfg.imageProvider === "local";
+    return {
+      base: this.cfg.imageBaseUrl || this.cfg.baseUrl,
+      key: this.cfg.imageApiKey,
+      name: local ? "Local image server" : "DeepInfra",
+      genPath: local ? "/v1/images/generations" : "/v1/openai/images/generations",
+      editPath: "/v1/images/edits",
+      // Local generation can be slow and the GPU is busy, so fewer blind retries.
+      attempts: local ? 2 : 4,
+    };
+  }
+
   /** Text-to-image. Returns PNG/JPEG bytes. */
   async generateImage(prompt: string, size: string, model = this.cfg.imageModel, label = "image"): Promise<Buffer> {
-    return this.timed("image", model, label, async () => {
-      const res = await this.request("/v1/openai/images/generations", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model, prompt, size, n: 1, response_format: "b64_json" }),
-      });
-      return { value: decodeImageResponse(await res.json()), note: size };
-    });
+    const t = this.imageTarget;
+    return this.imageSlots.run(() =>
+      this.timed("image", model, label, async () => {
+        const res = await this.request(
+          t.genPath,
+          { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, prompt, size, n: 1, response_format: "b64_json" }) },
+          t.attempts,
+          t,
+        );
+        return { value: await this.decodeImage(await res.json()), note: this.cfg.imageProvider === "local" ? `${size} local` : size };
+      }),
+    );
   }
 
   /** Reference-guided generation: draws a new panel using `reference` for identity/style. */
   async editImage(reference: Buffer, prompt: string, size: string, model = this.cfg.editModel, label = "edit"): Promise<Buffer> {
+    const t = this.imageTarget;
     try {
-      return await this.timed("edit", model, label, async () => ({ value: await this.editImageOnce(reference, prompt, size, model), note: size }));
+      return await this.imageSlots.run(() =>
+        this.timed("edit", model, label, async () => ({ value: await this.editImageOnce(reference, prompt, size, model, t), note: size })),
+      );
     } catch (e) {
       const fb = this.cfg.editFallbackModel;
-      if (!fb || fb === model) throw e;
-      return await this.timed("edit", fb, `${label} (fallback)`, async () => ({ value: await this.editImageOnce(reference, prompt, fbSize(size), fb), note: fbSize(size) }));
+      if (!fb || (fb === model && this.cfg.imageProvider !== "local")) throw e;
+      // The fallback is a DeepInfra model (e.g. Kontext), also when the main images run locally.
+      const cloud = { base: this.cfg.baseUrl, key: this.cfg.apiKey, name: "DeepInfra", editPath: "/v1/images/edits", attempts: 4 };
+      return await this.timed("edit", fb, `${label} (fallback)`, async () => ({ value: await this.editImageOnce(reference, prompt, fbSize(size), fb, cloud), note: fbSize(size) }));
     }
   }
 
-  private async editImageOnce(reference: Buffer, prompt: string, size: string, model: string): Promise<Buffer> {
+  private async editImageOnce(
+    reference: Buffer,
+    prompt: string,
+    size: string,
+    model: string,
+    t: { base: string; key: string; name: string; editPath: string; attempts: number },
+  ): Promise<Buffer> {
     const form = new FormData();
     form.append("model", model);
     form.append("prompt", prompt);
@@ -213,8 +246,22 @@ export class DeepInfra {
     form.append("n", "1");
     form.append("response_format", "b64_json");
     form.append("image", new Blob([new Uint8Array(reference)], { type: "image/png" }), "reference.png");
-    const res = await this.request("/v1/images/edits", { method: "POST", body: form });
-    return decodeImageResponse(await res.json());
+    const res = await this.request(t.editPath, { method: "POST", body: form }, t.attempts, t);
+    return this.decodeImage(await res.json());
+  }
+
+  /** b64 (DeepInfra) or a URL (some local servers). */
+  private async decodeImage(json: unknown): Promise<Buffer> {
+    const d = json as { data?: { b64_json?: string | null; url?: string | null }[] };
+    const url = d.data?.[0]?.url;
+    if (!d.data?.[0]?.b64_json && url) {
+      if (url.startsWith("data:")) return Buffer.from(url.replace(/^data:[^;]+;base64,/, ""), "base64");
+      const abs = /^https?:\/\//.test(url) ? url : this.url(url, this.cfg.imageBaseUrl || this.cfg.baseUrl);
+      const dl = await this.fetch(abs);
+      if (!dl.ok) throw new Error(`could not download image: HTTP ${dl.status}`);
+      return Buffer.from(await dl.arrayBuffer());
+    }
+    return decodeImageResponse(json);
   }
 
   /** Instrumental score from a text brief. Tries the full parameter set, then a minimal body. */
@@ -321,6 +368,23 @@ async function decodeAudioResponse(res: Response): Promise<Buffer> {
     return Buffer.from(b64.replace(/^data:[^;]+;base64,/, ""), "base64");
   }
   return Buffer.from(await res.arrayBuffer());
+}
+
+/** Tiny FIFO semaphore. */
+export class Semaphore {
+  private queue: (() => void)[] = [];
+  private active = 0;
+  constructor(private max: number) {}
+  async run<T>(fn: () => Promise<T>): Promise<T> {
+    if (this.active >= this.max) await new Promise<void>((r) => this.queue.push(r));
+    this.active++;
+    try {
+      return await fn();
+    } finally {
+      this.active--;
+      this.queue.shift()?.();
+    }
+  }
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
