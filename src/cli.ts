@@ -53,7 +53,8 @@ Options
   --no-qa                  skip the continuity supervisor (vision check + redraw of off-style panels)
   --qa-retries <n>         redraws per failed panel, default 2
   --concurrency <n>        parallel API calls, default 3
-  --local-images           draw images on your own OpenAI-compatible image server (STORYTELLER_IMAGE_URL, default http://127.0.0.1:8000)
+  --local-images           draw images on your own OpenAI-compatible image server (STORYTELLER_IMAGE_URL, default http://127.0.0.1:8000);
+                           already the default when STORYTELLER_IMAGE_URL is set (STORYTELLER_IMAGE_PROVIDER=deepinfra opts out)
   --image-url <url>        image server URL (implies --local-images)
   --llm <model> --image-model <model> --edit-model <model|none> --tts <model> --music-model <model>
 

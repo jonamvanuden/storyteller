@@ -145,6 +145,17 @@ export const QUALITY_PRESETS: Record<Quality, QualityPreset> = {
   },
 };
 
+/**
+ * Where images are drawn when the film doesn't say: an explicit STORYTELLER_IMAGE_PROVIDER wins;
+ * otherwise a configured image server (STORYTELLER_IMAGE_URL, e.g. your RunPod endpoint) is the default,
+ * and DeepInfra only when none is set.
+ */
+export function defaultImageProvider(env: NodeJS.ProcessEnv = process.env): "deepinfra" | "local" {
+  const p = env.STORYTELLER_IMAGE_PROVIDER?.trim();
+  if (p === "local" || p === "deepinfra") return p;
+  return env.STORYTELLER_IMAGE_URL?.trim() ? "local" : "deepinfra";
+}
+
 export function loadConfig(overrides: Partial<StorytellerConfig> = {}): StorytellerConfig {
   const env = process.env;
   const o = stripUndefined(overrides);
@@ -154,7 +165,7 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
   const height = o.height ?? 1920;
   const orientation: Orientation = width < height ? "vertical" : width > height ? "landscape" : "square";
   const e = (k: string) => (env[k] === undefined || env[k] === "" ? undefined : env[k]);
-  const imageProvider = (o.imageProvider ?? (e("STORYTELLER_IMAGE_PROVIDER") === "local" ? "local" : "deepinfra")) as "deepinfra" | "local";
+  const imageProvider = o.imageProvider ?? defaultImageProvider(env);
   const local = imageProvider === "local";
   const apiKey = env.DEEPINFRA_API_KEY ?? env.DEEPINFRA_TOKEN ?? "";
   const baseUrl = env.DEEPINFRA_BASE_URL ?? "https://api.deepinfra.com";

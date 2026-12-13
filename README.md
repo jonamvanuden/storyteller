@@ -188,7 +188,8 @@ the pipeline still runs in parallel. Set `STORYTELLER_EDIT_FALLBACK_MODEL` to le
 **RunPod:** the [serverless_klein4b](https://github.com/jonamvanuden/serverless_klein4b) worker speaks this API, so a RunPod
 endpoint works as the image server: put `STORYTELLER_IMAGE_URL=https://<ENDPOINT_ID>.api.runpod.ai` and
 `STORYTELLER_IMAGE_KEY=<RunPod API key>` in `.env`. In the studio, **Use RunPod image gen** (under *Look & quality*) then
-switches it per film; it starts ticked when `STORYTELLER_IMAGE_PROVIDER=local`, and is greyed out until a URL is set.
+switches it per film; it starts ticked whenever a URL is set (set `STORYTELLER_IMAGE_PROVIDER=deepinfra` to
+start unticked), and is greyed out until a URL is set. The CLI follows the same default.
 The URL and key only apply to films that use local/RunPod images, so DeepInfra films stay on DeepInfra.
 
 **Waiting for the GPU:** before drawing, storyteller checks the server's `/ping` (200 ready, 204 loading, no answer =

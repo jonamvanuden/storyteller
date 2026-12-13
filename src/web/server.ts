@@ -1,4 +1,4 @@
-import { loadConfig } from "../config.js";
+import { defaultImageProvider, loadConfig } from "../config.js";
 import { MusicLibrary } from "../music-library.js";
 import http from "node:http";
 import { createReadStream, existsSync, promises as fs, statSync } from "node:fs";
@@ -209,7 +209,7 @@ export function createStudio(opts: StudioOptions) {
         ok: true,
         key: Boolean(process.env.DEEPINFRA_API_KEY || process.env.DEEPINFRA_TOKEN),
         // "Use RunPod image gen": your own Klein endpoint (STORYTELLER_IMAGE_URL / STORYTELLER_IMAGE_KEY in .env)
-        runpod: { configured: Boolean(process.env.STORYTELLER_IMAGE_URL), default: process.env.STORYTELLER_IMAGE_PROVIDER === "local" },
+        runpod: { configured: Boolean(process.env.STORYTELLER_IMAGE_URL), default: defaultImageProvider() === "local" },
         library: await (async () => {
           const c = loadConfig(opts.baseConfig ?? {});
           const tracks = await new MusicLibrary(c.musicLibrary).list();

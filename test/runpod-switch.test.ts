@@ -25,6 +25,17 @@ describe("RunPod image switch: config", () => {
     expect(on.apiKey).toBe("di_key"); // story, voice, music stay on DeepInfra
   });
 
+  it("a configured RunPod URL makes RunPod the default; STORYTELLER_IMAGE_PROVIDER can still override", () => {
+    expect(loadConfig({ apiKey: "di_key" }).imageProvider).toBe("deepinfra"); // nothing set
+    process.env.STORYTELLER_IMAGE_URL = RUNPOD;
+    process.env.STORYTELLER_IMAGE_KEY = "rp_key";
+    const on = loadConfig({ apiKey: "di_key" });
+    expect(on.imageProvider).toBe("local");
+    expect(on.imageBaseUrl).toBe(RUNPOD);
+    process.env.STORYTELLER_IMAGE_PROVIDER = "deepinfra";
+    expect(loadConfig({ apiKey: "di_key" }).imageProvider).toBe("deepinfra");
+  });
+
   it("the project setting wins over the .env default, both ways", async () => {
     process.env.STORYTELLER_IMAGE_URL = RUNPOD;
     process.env.STORYTELLER_IMAGE_PROVIDER = "local";
@@ -58,6 +69,12 @@ describe("RunPod image switch: studio", () => {
     process.env.STORYTELLER_IMAGE_PROVIDER = "local";
     h = await (await fetch(base + "/api/health")).json();
     expect(h.runpod).toEqual({ configured: true, default: true });
+    delete process.env.STORYTELLER_IMAGE_PROVIDER; // URL alone: still ticked by default
+    h = await (await fetch(base + "/api/health")).json();
+    expect(h.runpod).toEqual({ configured: true, default: true });
+    process.env.STORYTELLER_IMAGE_PROVIDER = "deepinfra"; // explicit opt-out
+    h = await (await fetch(base + "/api/health")).json();
+    expect(h.runpod).toEqual({ configured: true, default: false });
   });
 
   it("saves the checkbox per film and drops nonsense values", async () => {
