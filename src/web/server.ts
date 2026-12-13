@@ -214,7 +214,8 @@ export function createStudio(opts: StudioOptions) {
         ok: true,
         key: Boolean(process.env.DEEPINFRA_API_KEY || process.env.DEEPINFRA_TOKEN),
         // "Use RunPod image gen": your own Klein endpoint (STORYTELLER_IMAGE_URL / STORYTELLER_IMAGE_KEY in .env)
-        runpod: { configured: Boolean(process.env.STORYTELLER_IMAGE_URL), default: defaultImageProvider() === "local" },
+        // Klein 4B on your own PC is the image server (STORYTELLER_IMAGE_URL, default localhost:8000)
+        runpod: { configured: true, default: defaultImageProvider() === "local", url: process.env.STORYTELLER_IMAGE_URL || "http://127.0.0.1:8000" },
         library: await (async () => {
           const c = loadConfig(opts.baseConfig ?? {});
           const tracks = await new MusicLibrary(c.musicLibrary).list();

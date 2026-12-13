@@ -9,7 +9,10 @@ import { SCRIPT, fakeDeepInfra } from "./fake-deepinfra.js";
 
 const KEYS = ["STORYTELLER_IMAGE_PROVIDER", "STORYTELLER_IMAGE_URL", "STORYTELLER_IMAGE_KEY"];
 const RUNPOD = "https://abc123.api.runpod.ai";
-afterEach(() => KEYS.forEach((k) => delete process.env[k]));
+afterEach(() => {
+  KEYS.forEach((k) => delete process.env[k]);
+  process.env.STORYTELLER_IMAGE_PROVIDER = "deepinfra"; // the test default (test/setup-env.ts)
+});
 
 describe("RunPod image switch: config", () => {
   it("a RunPod URL in .env does not hijack DeepInfra projects", () => {
@@ -25,8 +28,11 @@ describe("RunPod image switch: config", () => {
     expect(on.apiKey).toBe("di_key"); // story, voice, music stay on DeepInfra
   });
 
-  it("a configured RunPod URL makes RunPod the default; STORYTELLER_IMAGE_PROVIDER can still override", () => {
-    expect(loadConfig({ apiKey: "di_key" }).imageProvider).toBe("deepinfra"); // nothing set
+  it("the image server (your PC, or a RunPod URL) is the default; STORYTELLER_IMAGE_PROVIDER can still override", () => {
+    delete process.env.STORYTELLER_IMAGE_PROVIDER;
+    const pc = loadConfig({ apiKey: "di_key" }); // nothing set: Klein on your PC
+    expect(pc.imageProvider).toBe("local");
+    expect(pc.imageBaseUrl).toBe("http://127.0.0.1:8000");
     process.env.STORYTELLER_IMAGE_URL = RUNPOD;
     process.env.STORYTELLER_IMAGE_KEY = "rp_key";
     const on = loadConfig({ apiKey: "di_key" });
@@ -63,18 +69,16 @@ describe("RunPod image switch: studio", () => {
     fetch(base + p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then(async (r) => ({ status: r.status, data: (await r.json()) as any }));
 
   it("tells the UI whether RunPod is configured and the default", async () => {
+    // always available (your PC at localhost:8000 unless STORYTELLER_IMAGE_URL says otherwise)
+    delete process.env.STORYTELLER_IMAGE_PROVIDER;
     let h = await (await fetch(base + "/api/health")).json();
-    expect(h.runpod).toEqual({ configured: false, default: false });
+    expect(h.runpod).toEqual({ configured: true, default: true, url: "http://127.0.0.1:8000" });
     process.env.STORYTELLER_IMAGE_URL = RUNPOD;
-    process.env.STORYTELLER_IMAGE_PROVIDER = "local";
     h = await (await fetch(base + "/api/health")).json();
-    expect(h.runpod).toEqual({ configured: true, default: true });
-    delete process.env.STORYTELLER_IMAGE_PROVIDER; // URL alone: still ticked by default
-    h = await (await fetch(base + "/api/health")).json();
-    expect(h.runpod).toEqual({ configured: true, default: true });
+    expect(h.runpod).toEqual({ configured: true, default: true, url: RUNPOD });
     process.env.STORYTELLER_IMAGE_PROVIDER = "deepinfra"; // explicit opt-out
     h = await (await fetch(base + "/api/health")).json();
-    expect(h.runpod).toEqual({ configured: true, default: false });
+    expect(h.runpod).toEqual({ configured: true, default: false, url: RUNPOD });
   });
 
   it("saves the checkbox per film and drops nonsense values", async () => {

@@ -190,12 +190,15 @@ and `POST /v1/images/edits` (multipart with an `image` reference) for character-
 Image calls are queued one at a time (`STORYTELLER_IMAGE_CONCURRENCY=1`) so a single GPU isn't flooded; the rest of
 the pipeline still runs in parallel. Set `STORYTELLER_EDIT_FALLBACK_MODEL` to let a failed local edit retry on DeepInfra.
 
-**RunPod:** the [serverless_klein4b](https://github.com/jonamvanuden/serverless_klein4b) worker speaks this API, so a RunPod
-endpoint works as the image server: put `STORYTELLER_IMAGE_URL=https://<ENDPOINT_ID>.api.runpod.ai` and
-`STORYTELLER_IMAGE_KEY=<RunPod API key>` in `.env`. In the studio, **Use RunPod image gen** (under *Look & quality*) then
-switches it per film; it starts ticked whenever a URL is set (set `STORYTELLER_IMAGE_PROVIDER=deepinfra` to
-start unticked), and is greyed out until a URL is set. The CLI follows the same default.
-The URL and key only apply to films that use local/RunPod images, so DeepInfra films stay on DeepInfra.
+**Default: Klein 4B on your own PC.** Images (portraits, backgrounds, panels) go to the
+[serverless_klein4b](https://github.com/jonamvanuden/serverless_klein4b) worker's `server.py` running locally (same API) at
+`http://127.0.0.1:8000`, unless `STORYTELLER_IMAGE_URL` points elsewhere. In the studio, **Draw images with Klein 4B on my PC**
+(under *Look & quality*) switches it per film; untick it (or set `STORYTELLER_IMAGE_PROVIDER=deepinfra`) to draw on DeepInfra.
+Story, art check, narrator and music stay on DeepInfra. If the server isn't up, the log says so (*the image server on your
+PC … is not answering: start Klein 4B there*) and waits.
+
+**RunPod:** the same worker runs as a RunPod endpoint: put `STORYTELLER_IMAGE_URL=https://<ENDPOINT_ID>.api.runpod.ai` and
+`STORYTELLER_IMAGE_KEY=<RunPod API key>` in `.env`. Keep-warm and the RunPod GPU-queue messages only apply to RunPod URLs.
 
 **The first shot** is the thumbnail and decides whether anyone stays. The storyboard director must build it around the
 story's premise (its central object or situation) and one burning question, and writes a 2–6 word `hookText` for it.
@@ -203,7 +206,7 @@ The renderer shows the title and that hook question from frame 0 for the whole f
 toggle), plus the first narration line whole instead of word by word. The art check judges shot 1 harder (premise clear?
 a real question? readable at thumbnail size?, else `weak_hook`) and gives it 3 extra redraws.
 
-**Keeping the GPU busy:** on RunPod, every drawing of a stage (all portraits and backgrounds together, then all
+**Keeping the GPU busy:** on the image server, every drawing of a stage (all portraits and backgrounds together, then all
 panels) goes into one queue at once. The GPU draws the next image while earlier ones are in the art check, so it never
 sits idle waiting for a review. Only at the end of a stage, when everything left is waiting for a review that may still
 ask for a redraw, does a tiny 1-step 256 px image go out every `STORYTELLER_KEEP_WARM_S` (3) seconds so RunPod doesn't

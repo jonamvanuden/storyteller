@@ -1,6 +1,6 @@
 import type { z } from "zod";
 import { RunPodStatus, describeWait, endpointIdFromUrl, type WaitState } from "./runpod-status.js";
-import type { StorytellerConfig } from "../config.js";
+import { isRunpodUrl, type StorytellerConfig } from "../config.js";
 
 export type FetchLike = typeof fetch;
 
@@ -391,6 +391,12 @@ export class DeepInfra {
       if (told) {
         state = told.state;
         message = told.message;
+      } else if (!isRunpodUrl(this.imageTarget.base)) {
+        // a server on your own PC: there is no GPU queue, it is either not started yet or still loading Klein
+        message =
+          state === "loading"
+            ? `Klein on your PC is loading the models (${this.imageTarget.base})`
+            : `the image server on your PC (${this.imageTarget.base}) is not answering: start Klein 4B there`;
       }
       const fallback = this.cfg.imageFallbackMinutes;
       if (fallback > 0 && state === "gpu" && Date.now() - since > fallback * 60_000) {

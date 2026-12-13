@@ -234,9 +234,9 @@ function settingsForm(s = {}) {
     </div>
     <div class="toggles">
       ${state.runpod.configured
-        ? toggle("sRunpod", s.imageProvider ? s.imageProvider === "local" : state.runpod.default, "Use RunPod image gen",
-            "Draw the panels on your own FLUX.2 Klein endpoint on RunPod instead of DeepInfra. Story, voice, music and the art check stay on DeepInfra.")
-          + field("If no RunPod GPU comes free", `<div class="row"><span>after</span><input type="number" id="sFallback" min="0" max="600" style="width:90px" value="${esc(s.imageFallbackMinutes ?? 0)}"><span>min, finish this film's images on DeepInfra</span></div>`,
+        ? toggle("sRunpod", s.imageProvider ? s.imageProvider === "local" : state.runpod.default, "Draw images with Klein 4B on my PC",
+            `Portraits, backgrounds and panels are drawn by your own FLUX.2 Klein 4B server (${esc(state.runpod.url || "http://127.0.0.1:8000")}, set STORYTELLER_IMAGE_URL to change it). Untick to draw on DeepInfra instead. Story, voice, music and the art check stay on DeepInfra.`)
+          + field("If my PC's image server doesn't answer", `<div class="row"><span>after</span><input type="number" id="sFallback" min="0" max="600" style="width:90px" value="${esc(s.imageFallbackMinutes ?? 0)}"><span>min, finish this film's images on DeepInfra</span></div>`,
             "0 = keep waiting (up to 60 min). With e.g. 10, a film never waits longer than 10 minutes for a GPU: it switches to DeepInfra for that run (costs more per image) and you get a note in the log.")
         : toggle("sRunpod", false, "Use RunPod image gen",
             "Set STORYTELLER_IMAGE_URL (your RunPod endpoint) and STORYTELLER_IMAGE_KEY (your RunPod API key) in .env and restart the studio to use this.", `style="opacity:.55;pointer-events:none"`)}
@@ -319,7 +319,7 @@ function modelsInfo() {
   const row = (k, v) => `<div><span class="muted">${k}</span> ${v}</div>`;
   return `<div class="models">
     ${row("Director", short(m.llm))}
-    ${row("Images &amp; characters", `${short(m.image)} <span class="muted">(on RunPod when ticked below, else DeepInfra)</span>`)}
+    ${row("Images &amp; characters", `${short(m.image)} <span class="muted">(on your PC when ticked below, else DeepInfra)</span>`)}
     ${row("Art check", `${short(m.qa)} <span class="muted">(falls back to ${short(m.qaFallback)})</span>`)}
     ${row("Narrator", short(m.tts))}
     ${row("Music", `${short(m.music)} <span class="muted">or your library</span>`)}
@@ -465,7 +465,7 @@ function renderLog() {
 /** "⏳ Waiting for a RunPod GPU · 2:15": the timer ticks in the browser (see tickWaits). */
 function waitBadge(w) {
   if (!w) return "";
-  const what = w.message || (w.state === "gpu" ? "Waiting for a GPU worker on RunPod (none free yet)" : w.state === "starting" ? "RunPod worker starting" : w.state === "unhealthy" ? "RunPod worker unhealthy" : "RunPod worker starting: loading the models");
+  const what = w.message || (w.state === "gpu" ? "Waiting for the image server" : w.state === "starting" ? "Image server starting" : w.state === "unhealthy" ? "Image server unhealthy" : "Image server loading the models");
   return ` <span class="waitbadge ${w.state === "unhealthy" ? "bad" : ""}" title="${esc(w.detail || "")}">${w.state === "unhealthy" ? "⚠" : "⏳"} ${esc(what)} · <b data-since="${w.since}">${clock(Date.now() - w.since)}</b></span>`;
 }
 function clock(ms) {
@@ -480,7 +480,7 @@ function statusCard(info, now) {
   const count = stage?.count ? ` · ${stage.count.done}/${stage.count.total}` : "";
   if (j.running) {
     return `<div class="statuscard run"><div class="sc-main"><span class="pulse">●</span> <b>${esc(DOING[now] || j.task)}${count}</b>
-      ${j.startedAt ? `<span class="muted">· running <b data-since="${j.startedAt}">${clock(Date.now() - j.startedAt)}</b></span>` : ""}${waitBadge(j.wait)}${j.fellBack ? ` <span class="waitbadge">↪ no RunPod GPU: finishing images on DeepInfra</span>` : ""}</div>
+      ${j.startedAt ? `<span class="muted">· running <b data-since="${j.startedAt}">${clock(Date.now() - j.startedAt)}</b></span>` : ""}${waitBadge(j.wait)}${j.fellBack ? ` <span class="waitbadge">↪ image server didn't answer: finishing images on DeepInfra</span>` : ""}</div>
       <button class="btn small" ${j.stopping ? "disabled" : ""} onclick="stopRun()">${j.stopping ? "Stopping…" : "■ Stop"}</button></div>`;
   }
   const saved = savedSummary(info);
@@ -497,7 +497,7 @@ function statusCard(info, now) {
   }
   if (info.stages.every((s) => s.done)) {
     const tl = info.timeline;
-    return `<div class="statuscard ok"><b>🎬 Film ready</b>${tl ? ` <span class="muted">· ${tl.duration.toFixed(1)}s · ${tl.shots.length} shots · images on ${info.imageProvider === "local" ? "RunPod" : "DeepInfra"}</span>` : ""}</div>`;
+    return `<div class="statuscard ok"><b>🎬 Film ready</b>${tl ? ` <span class="muted">· ${tl.duration.toFixed(1)}s · ${tl.shots.length} shots · images on ${info.imageProvider === "local" ? "your PC" : "DeepInfra"}</span>` : ""}</div>`;
   }
   if (info.stages.some((s) => s.done)) {
     const next = info.stages.find((s) => !s.done);
