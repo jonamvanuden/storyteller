@@ -19,7 +19,10 @@ import { mediaDuration } from "./engine/ffmpeg.js";
 import { pool } from "./util.js";
 import type { Cast, NarrationClip, Shot, StoryBible, Storyboard, Style, Timeline, World } from "./types.js";
 
-export const STAGES = ["analyze", "style", "cast", "world", "storyboard", "panels", "narrate", "timeline", "music", "render"] as const;
+// The storyboard comes before cast and world: it only needs the story bible and the style, never the
+// images. That way every image step (cast, world, panels) runs back to back, which keeps a serverless
+// GPU (RunPod) warm instead of idling while the LLM writes the storyboard.
+export const STAGES = ["analyze", "style", "storyboard", "cast", "world", "panels", "narrate", "timeline", "music", "render"] as const;
 export type Stage = (typeof STAGES)[number];
 
 /** What each stage writes. A stage is skipped when its output exists (resumable). */
@@ -38,8 +41,31 @@ const OUTPUT: Record<Stage, string> = {
 
 const KOKORO_VOICES = { male: "am_michael", female: "af_heart", neutral: "am_michael" } as const;
 
-/** Music only depends on the story and storyboard, not on panels, voice or timing tweaks. */
-const MUSIC_INVALIDATED_BY: Stage[] = ["analyze", "style", "storyboard", "music"];
+/**
+ * What each stage is built from. Re-running a stage removes only the stages that depend on it, so
+ * re-running the storyboard keeps the character portraits and backgrounds, and redrawing the cast
+ * keeps the storyboard and the narration.
+ */
+export const DEPENDS_ON: Record<Stage, Stage[]> = {
+  analyze: [],
+  style: ["analyze"],
+  storyboard: ["analyze", "style"],
+  cast: ["analyze", "style"],
+  world: ["analyze", "style"],
+  panels: ["storyboard", "cast", "world"],
+  narrate: ["storyboard"],
+  timeline: ["storyboard", "panels", "narrate"],
+  // music only follows the story and storyboard, not panels, voice or timing tweaks
+  music: ["analyze", "style", "storyboard"],
+  render: ["timeline", "music"],
+};
+
+/** The stage plus everything that (transitively) depends on it, in pipeline order. */
+export function downstreamOf(stage: Stage): Stage[] {
+  const hit = new Set<Stage>([stage]);
+  for (const s of STAGES) if (DEPENDS_ON[s].some((d) => hit.has(d))) hit.add(s);
+  return STAGES.filter((s) => hit.has(s));
+}
 
 export interface MusicInfo {
   mode: "ai" | "file" | "none";
@@ -194,7 +220,9 @@ export class Production {
 
   async run(opts: RunOptions = {}): Promise<string | null> {
     if (opts.log) this.log = opts.log;
-    const fromIdx = opts.from ? STAGES.indexOf(opts.from) : 0;
+    // Stages before `from` are not re-run: done ones are skipped below, missing ones get made.
+    // (With dependency-based invalidation an earlier stage in the list can be missing too.)
+    const fromIdx = 0;
     const toIdx = opts.to ? STAGES.indexOf(opts.to) : STAGES.length - 1;
     if (opts.from) await this.invalidate(opts.from);
     const t0 = Date.now();
@@ -215,10 +243,9 @@ export class Production {
     return this.project.has(OUTPUT.render) ? this.project.p(OUTPUT.render) : null;
   }
 
-  /** Delete a stage's output and everything downstream of it. */
+  /** Delete a stage's output and everything that depends on it (see DEPENDS_ON). */
   async invalidate(stage: Stage) {
-    for (const s of STAGES.slice(STAGES.indexOf(stage))) {
-      if (s === "music" && !MUSIC_INVALIDATED_BY.includes(stage)) continue;
+    for (const s of downstreamOf(stage)) {
       await this.project.remove(OUTPUT[s]);
       if (s === "music") {
         await this.project.remove("audio/music.mp3");
@@ -228,7 +255,8 @@ export class Production {
       if (s === "cast") await this.project.remove("characters");
       if (s === "world") await this.project.remove("locations");
       if (s === "panels") await this.project.remove("shots");
-      if (s === "narrate") await this.project.remove("audio");
+      // only the narration clips: the score lives in audio/ too and is its own stage
+      if (s === "narrate") for (const f of await this.project.list("audio")) if (/^shot_.*\.wav$/.test(f)) await this.project.remove(`audio/${f}`);
       if (s === "render") await this.project.remove("renders");
     }
   }

@@ -34,6 +34,11 @@ export class Project {
     return fs.readFile(this.p(rel), "utf8");
   }
 
+  /** File names in a project folder ([] if it doesn't exist). */
+  async list(rel: string): Promise<string[]> {
+    return fs.readdir(this.p(rel)).catch(() => []);
+  }
+
   async remove(rel: string) {
     await fs.rm(this.p(rel), { recursive: true, force: true });
   }

@@ -13,7 +13,7 @@ On first render Remotion downloads its own headless Chrome (one time, about 100 
 Remotion has its own license: free for individuals and companies of up to 3 people.
 
 ```
-script.txt ─▶ analyze ─▶ style ─▶ cast ─▶ world ─▶ storyboard ─▶ panels ─▶ narrate ─▶ timeline ─▶ music ─▶ render ─▶ film.mp4
+script.txt ─▶ analyze ─▶ style ─▶ storyboard ─▶ cast ─▶ world ─▶ panels ─▶ narrate ─▶ timeline ─▶ music ─▶ render ─▶ film.mp4
 ```
 
 ## Install
@@ -79,6 +79,12 @@ Options: `--landscape`/`--square` (default vertical 1080×1920), `--seconds 60` 
 
 Every stage writes to the project folder and is **skipped if its output exists**, so runs resume after a crash
 and you can hand-edit any JSON (e.g. tweak `storyboard.json`) and re-run from that stage.
+
+The storyboard runs before cast and world because it only needs the story bible and the style, so every image step
+(cast, world, panels) runs back to back. With RunPod images the GPU worker isn't left idling (and billing) while the
+LLM writes the storyboard. Re-running a stage removes only what is built from it: `--from storyboard` keeps the
+character portraits and backgrounds, `--from cast` keeps the storyboard, narration and score, and `--from narrate`
+keeps the score.
 
 **Camera:** `drift`, `slowPushIn`, `slowPullOut`, `panLeft/Right/Up/Down`, `impactZoom`, `crashZoom`, `dutchTilt`, `shake`, `static`.
 **Effects:** `speedLines`, `actionLines`, `halftone`, `grain`, `vignette`, `rain`, `dust`, `glitch`, `flash`, `shake`, `flashback`.
