@@ -39,8 +39,21 @@ export interface ChatMessage {
  * One key, every modality: chat (directors), images (FLUX), reference-guided edits
  * (character consistency) and speech (the narrator).
  */
+/** What the image server is doing while we wait for it (RunPod: no GPU yet, or the worker is loading models). */
+export interface ImageWait {
+  state: "gpu" | "loading";
+  /** ms epoch when the wait started */
+  since: number;
+  /** last thing the server said, for the log */
+  detail: string;
+}
+
 export class DeepInfra {
   private fetch: FetchLike;
+  /** Called while image calls wait for the image server, and with null once it is ready. */
+  onWait: (w: ImageWait | null) => void = () => {};
+  private imageReadyAt = 0;
+  private imageReadyWait: Promise<void> | null = null;
   /** Called after every API call (success or failure). */
   onEvent: (e: CallEvent) => void = () => {};
   constructor(
@@ -59,12 +72,13 @@ export class DeepInfra {
   /** Limits concurrent image/edit calls (a local GPU draws one at a time). */
   private imageSlots: Semaphore;
 
-  private async request(path: string, init: RequestInit, attempts = 4, target: { base: string; key: string; name: string } = { base: this.cfg.baseUrl, key: this.cfg.apiKey, name: "DeepInfra" }): Promise<Response> {
+  private async request(path: string, init: RequestInit, attempts = 4, target: { base: string; key: string; name: string; timeoutMs?: number } = { base: this.cfg.baseUrl, key: this.cfg.apiKey, name: "DeepInfra" }): Promise<Response> {
     let lastErr: unknown;
     for (let i = 0; i < attempts; i++) {
       try {
         const res = await this.fetch(this.url(path, target.base), {
           ...init,
+          ...(target.timeoutMs ? { signal: AbortSignal.timeout(target.timeoutMs) } : {}),
           headers: { ...(target.key ? { Authorization: `Bearer ${target.key}` } : {}), ...(init.headers ?? {}) },
         });
         if (res.ok) return res;
@@ -197,11 +211,64 @@ export class DeepInfra {
       editPath: "/v1/images/edits",
       // Local generation can be slow and the GPU is busy, so fewer blind retries.
       attempts: local ? 2 : 4,
+      // a hung image server fails (and retries) instead of blocking the film forever
+      timeoutMs: local ? this.cfg.imageTimeoutMs : undefined,
     };
+  }
+
+  /**
+   * Local/RunPod image server: before drawing, make sure it is up, and report what it is doing while we wait.
+   * GET /ping → 200 ready · 204 worker up, loading models · 5xx / timeout / no answer → no worker yet (waiting
+   * for a GPU) · 404 → the server has no health check, assume ready. Waits up to cfg.imageWaitMinutes.
+   * One shared wait for all parallel image calls; skipped while the server answered recently.
+   */
+  private async ensureImageServer(): Promise<void> {
+    if (this.cfg.imageProvider !== "local") return;
+    if (Date.now() - this.imageReadyAt < READY_TTL_MS) return;
+    this.imageReadyWait ??= this.waitForImageServer().finally(() => (this.imageReadyWait = null));
+    return this.imageReadyWait;
+  }
+
+  private async waitForImageServer(): Promise<void> {
+    const since = Date.now();
+    const deadline = since + this.cfg.imageWaitMinutes * 60_000;
+    let waited = false;
+    for (;;) {
+      let state: ImageWait["state"] = "gpu";
+      let detail = "";
+      try {
+        const res = await this.fetch(this.url("/ping", this.imageTarget.base), {
+          headers: this.cfg.imageApiKey ? { Authorization: `Bearer ${this.cfg.imageApiKey}` } : {},
+          signal: AbortSignal.timeout(PING_TIMEOUT_MS),
+        });
+        if (res.status === 200 || res.status === 404 || res.status === 405) {
+          this.imageReadyAt = Date.now();
+          if (waited) this.onWait(null);
+          return;
+        }
+        if (res.status === 401 || res.status === 403) {
+          throw new DeepInfraError(`image server refused the key (HTTP ${res.status}): check STORYTELLER_IMAGE_KEY`, res.status, "");
+        }
+        if (res.status === 204) state = "loading";
+        detail = `HTTP ${res.status}`;
+        if (res.status >= 500) detail += ` ${(await res.text().catch(() => "")).slice(0, 120)}`.trimEnd();
+      } catch (e) {
+        if (e instanceof DeepInfraError) throw e;
+        detail = (e as Error).name === "TimeoutError" ? "no answer yet" : (e as Error).message.slice(0, 120);
+      }
+      if (Date.now() > deadline) {
+        this.onWait(null);
+        throw new Error(`image server not ready after ${this.cfg.imageWaitMinutes} min (${state === "gpu" ? "no GPU worker came up" : "worker still loading"}; last: ${detail}). Resume the film to try again.`);
+      }
+      waited = true;
+      this.onWait({ state, since, detail });
+      await sleep(this.cfg.imageWaitPollMs);
+    }
   }
 
   /** Text-to-image. Returns PNG/JPEG bytes. */
   async generateImage(prompt: string, size: string, model = this.cfg.imageModel, label = "image"): Promise<Buffer> {
+    await this.ensureImageServer();
     const t = this.imageTarget;
     return this.imageSlots.run(() =>
       this.timed("image", model, label, async () => {
@@ -218,6 +285,7 @@ export class DeepInfra {
 
   /** Reference-guided generation: draws a new panel using `reference` for identity/style. */
   async editImage(reference: Buffer, prompt: string, size: string, model = this.cfg.editModel, label = "edit"): Promise<Buffer> {
+    await this.ensureImageServer();
     const t = this.imageTarget;
     try {
       return await this.imageSlots.run(() =>
@@ -386,5 +454,9 @@ export class Semaphore {
     }
   }
 }
+
+/** A server that answered within this window is assumed still up (RunPod keeps an idle worker ~60 s). */
+const READY_TTL_MS = 45_000;
+const PING_TIMEOUT_MS = 15_000;
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

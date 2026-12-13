@@ -47,10 +47,13 @@ describe("local image routing", () => {
     expect(await di.generateImage("a cat", "768x1344")).toEqual(PNG);
     expect(await di.editImage(PNG, "the cat again", "768x1344")).toEqual(PNG);
     await di.chat([{ role: "user", content: "x" }]);
-    expect(calls[0]).toEqual({ url: "http://gpu:9000/v1/images/generations", auth: null });
-    expect(calls[1]).toEqual({ url: "http://gpu:9000/v1/images/edits", auth: null });
-    expect(calls[2]!.url).toBe("https://api.deepinfra.com/v1/openai/chat/completions");
-    expect(calls[2]!.auth).toBe("Bearer secret");
+    // one readiness check first (the server answered, so no second ping), also without the DeepInfra key
+    expect(calls[0]).toEqual({ url: "http://gpu:9000/ping", auth: null });
+    expect(calls[1]).toEqual({ url: "http://gpu:9000/v1/images/generations", auth: null });
+    expect(calls[2]).toEqual({ url: "http://gpu:9000/v1/images/edits", auth: null });
+    expect(calls[3]!.url).toBe("https://api.deepinfra.com/v1/openai/chat/completions");
+    expect(calls[3]!.auth).toBe("Bearer secret");
+    expect(calls).toHaveLength(4);
   });
 
   it("downloads url responses", async () => {

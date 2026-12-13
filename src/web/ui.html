@@ -115,6 +115,8 @@
   input[type=range] { width: 100%; accent-color: var(--red); }
   .btn.big { padding: 12px 22px; font-size: 15px; }
   .hidden { display: none !important; }
+  .waitbadge { margin-left: 12px; padding: 3px 10px; border: 1px solid #c9a227; color: #f0d36b; background: rgba(201,162,39,.08); font-size: 12.5px; }
+  .waitbadge b { font-family: var(--mono); }
 </style>
 </head>
 <body>
@@ -395,6 +397,18 @@ function renderLog() {
   if (atBottom) pre.scrollTop = pre.scrollHeight;
 }
 
+/** "⏳ Waiting for a RunPod GPU · 2:15": the timer ticks in the browser (see tickWaits). */
+function waitBadge(w) {
+  if (!w) return "";
+  const what = w.state === "gpu" ? "Waiting for a GPU worker on RunPod (none free yet)" : "RunPod worker starting: loading the models";
+  return ` <span class="waitbadge" title="${esc(w.detail || "")}">⏳ ${what} · <b data-since="${w.since}">${clock(Date.now() - w.since)}</b></span>`;
+}
+function clock(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+setInterval(() => document.querySelectorAll("[data-since]").forEach((el) => (el.textContent = clock(Date.now() - Number(el.dataset.since)))), 1000);
+
 function currentStage(info) {
   if (!info.job.running) return null;
   return info.stages.find((s) => !s.done)?.stage ?? null;
@@ -417,7 +431,7 @@ function render() {
       <select id="fromStage" style="width:auto" ${running ? "disabled" : ""}>${STAGES.map((s) => `<option value="${s}">from ${s}</option>`).join("")}</select>
       <button class="btn" ${running ? "disabled" : ""} onclick="run($('#fromStage').value)">Re-run</button>
       <button class="btn" ${running || !info.timeline ? "disabled" : ""} onclick="run('render')">Re-render</button>
-      ${running ? `<span class="pulse">● ${esc(info.job.task)}${now ? ` — ${now}` : ""}</span>` : info.job.error ? `<span style="color:var(--red2)">✗ ${esc(info.job.error)}</span>` : ""}
+      ${running ? `<span class="pulse">● ${esc(info.job.task)}${now ? ` — ${now}` : ""}</span>${waitBadge(info.job.wait)}` : info.job.error ? `<span style="color:var(--red2)">✗ ${esc(info.job.error)}</span>` : ""}
       <button class="btn ghost small" style="margin-left:auto" ${running ? "disabled" : ""} onclick="del()">Delete</button>
     </div>
     <div class="tabs">${tabs.map(([k, n]) => `<div class="tab ${state.tab === k ? "active" : ""}" onclick="state.tab='${k}';render()">${n}</div>`).join("")}</div>

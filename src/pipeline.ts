@@ -1,7 +1,7 @@
 import { promises as fs, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { loadConfig, type StorytellerConfig } from "./config.js";
-import { DeepInfra, type CallEvent, type FetchLike } from "./providers/deepinfra.js";
+import { DeepInfra, type CallEvent, type FetchLike, type ImageWait } from "./providers/deepinfra.js";
 import { Project } from "./project.js";
 import { analyzeStory } from "./directors/story-analyst.js";
 import { directArt } from "./directors/art-director.js";
@@ -172,8 +172,28 @@ export class Production {
     if (!this._di) {
       this._di = new DeepInfra(this.cfg, this.fetchImpl);
       this._di.onEvent = (e) => this.onCall(e);
+      this._di.onWait = (w) => this.onImageWait(w);
     }
     return this._di;
+  }
+
+  /** Live "waiting for the image server" status (studio shows it with a timer). */
+  onStatus: (w: ImageWait | null) => void = () => {};
+  private waitLog: { state: string; at: number; since: number } | null = null;
+
+  private onImageWait(w: ImageWait | null) {
+    this.onStatus(w);
+    if (!w) {
+      if (this.waitLog) this.log(`  ✓ image server ready after ${fmtTime(Date.now() - this.waitLog.since)}`);
+      this.waitLog = null;
+      return;
+    }
+    const what = w.state === "gpu" ? "waiting for a GPU worker (none free yet, or one is being assigned)" : "worker is up, loading the models";
+    // log on every change, and every 30 s while it stays the same
+    if (!this.waitLog || this.waitLog.state !== w.state || Date.now() - this.waitLog.at > 30_000) {
+      this.log(`  ⏳ image server: ${what} · ${fmtTime(Date.now() - w.since)}${w.detail ? ` (${w.detail})` : ""}`);
+      this.waitLog = { state: w.state, at: Date.now(), since: w.since };
+    }
   }
 
   /** One log line per API call: what, which model, how long, tokens, reported cost. */

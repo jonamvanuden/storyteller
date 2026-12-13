@@ -183,6 +183,12 @@ endpoint works as the image server: put `STORYTELLER_IMAGE_URL=https://<ENDPOINT
 switches it per film; it starts ticked when `STORYTELLER_IMAGE_PROVIDER=local`, and is greyed out until a URL is set.
 The URL and key only apply to films that use local/RunPod images, so DeepInfra films stay on DeepInfra.
 
+**Waiting for the GPU:** before drawing, storyteller checks the server's `/ping` (200 ready, 204 loading, no answer =
+no worker yet). While it waits, the log says so every 30 s and the studio shows a live badge, e.g.
+*⏳ Waiting for a GPU worker on RunPod (none free yet) · 2:15*, then *RunPod worker starting: loading the models*.
+It waits up to `STORYTELLER_IMAGE_WAIT_MINUTES` (60), then stops with a clear error so you can resume later. A single
+image request that hangs is cut off after `STORYTELLER_IMAGE_TIMEOUT_S` (300) and retried. Servers without `/ping` are used directly.
+
 If a reference-guided edit fails (e.g. the model doesn't support `images/edits`), that panel falls back to
 text-to-image with the character's written description, and a warning is logged.
 

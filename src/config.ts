@@ -16,6 +16,12 @@ export interface StorytellerConfig {
   imageBaseUrl: string;
   /** Bearer key for the image server (DeepInfra key by default; usually empty for local). */
   imageApiKey: string;
+  /** Local/RunPod: how long to wait for the image server (e.g. for a free GPU) before giving up. */
+  imageWaitMinutes: number;
+  /** Local/RunPod: how often to check while waiting. */
+  imageWaitPollMs: number;
+  /** Local/RunPod: one image request may take at most this long before it is retried. */
+  imageTimeoutMs: number;
   /** Max image/edit requests in flight at once (a single local GPU wants 1). */
   imageConcurrency: number;
   /** Reference-guided model (images/edits) for consistent story panels. Empty disables. */
@@ -166,6 +172,9 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     imageBaseUrl: local ? e("STORYTELLER_IMAGE_URL") ?? "http://127.0.0.1:8000" : baseUrl,
     imageApiKey: local ? e("STORYTELLER_IMAGE_KEY") ?? "" : apiKey,
     imageConcurrency: Number(e("STORYTELLER_IMAGE_CONCURRENCY") ?? (local ? 1 : 3)),
+    imageWaitMinutes: Number(e("STORYTELLER_IMAGE_WAIT_MINUTES") ?? 60),
+    imageWaitPollMs: Number(e("STORYTELLER_IMAGE_WAIT_POLL_MS") ?? 5000),
+    imageTimeoutMs: Number(e("STORYTELLER_IMAGE_TIMEOUT_S") ?? 300) * 1000,
     ttsModel: e("STORYTELLER_TTS_MODEL") ?? "hexgrad/Kokoro-82M",
     voice: e("STORYTELLER_VOICE") ?? "auto",
     speechSpeed: Number(e("STORYTELLER_SPEECH_SPEED") ?? 1),

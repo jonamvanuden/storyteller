@@ -25,6 +25,8 @@ interface Job {
   task: string;
   logs: string[];
   error: string | null;
+  /** image server status while a film waits for it (RunPod GPU / model loading) */
+  wait: { state: string; since: number; detail: string } | null;
   listeners: Set<http.ServerResponse>;
 }
 
@@ -54,7 +56,7 @@ export function createStudio(opts: StudioOptions) {
 
   const job = (id: string) => {
     let j = jobs.get(id);
-    if (!j) jobs.set(id, (j = { running: false, task: "", logs: [], error: null, listeners: new Set() }));
+    if (!j) jobs.set(id, (j = { running: false, task: "", logs: [], error: null, wait: null, listeners: new Set() }));
     return j;
   };
 
@@ -82,6 +84,10 @@ export function createStudio(opts: StudioOptions) {
     Object.assign(j, { running: true, task, error: null });
     emit(id, "state", { running: true, task });
     const p = production(id);
+    p.onStatus = (w) => {
+      j.wait = w;
+      emit(id, "wait", w);
+    };
     fn(p)
       .then(() => emit(id, "log", `✓ ${task} finished`))
       .catch((e: Error) => {
@@ -90,6 +96,7 @@ export function createStudio(opts: StudioOptions) {
       })
       .finally(() => {
         j.running = false;
+        j.wait = null;
         emit(id, "state", { running: false, task, error: j.error });
       });
   };
@@ -118,7 +125,7 @@ export function createStudio(opts: StudioOptions) {
       qa: await readQa(dir),
       qaSummary: existsSync(path.join(dir, "shots", ".qa", "summary.json")) ? JSON.parse(await fs.readFile(path.join(dir, "shots", ".qa", "summary.json"), "utf8")) : null,
       files,
-      job: { running: j.running, task: j.task, error: j.error },
+      job: { running: j.running, task: j.task, error: j.error, wait: j.wait },
     };
   }
 
