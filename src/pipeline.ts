@@ -10,6 +10,7 @@ import { storyboard } from "./directors/storyboard-director.js";
 import { drawPanelWith, type PanelContext } from "./directors/panel-artist.js";
 import { drawSupervisedPanel, type QAReport } from "./directors/continuity-supervisor.js";
 import { editTimeline, hookLine } from "./directors/film-editor.js";
+import { SHORT_MIN_SECONDS, assertShort } from "./directors/pacing.js";
 import { renderTimeline } from "./engine/render.js";
 import { renderWithRemotion } from "./engine/remotion.js";
 import { MusicLibrary, pickTrack } from "./music-library.js";
@@ -357,6 +358,9 @@ export class Production {
           await p.remove("script.original.txt");
           this.log("  restored the original script");
         }
+        // storyteller-short: 20-60 s films only (checked after a retention rewrite, which may change the length)
+        const len = assertShort(await p.readText("script.txt"), this.cfg.speechSpeed);
+        this.log(`  ⏱ script: ${len.words} words ≈ ${len.seconds} s at narration speed ${this.cfg.speechSpeed}${len.tooShort ? ` (short of ${SHORT_MIN_SECONDS} s: fine, but thin for a Short)` : ""}`);
         const { bible, uncast } = await analyzeStory(this.di, await p.readText("script.txt"));
         await p.writeJson("story-bible.json", bible);
         this.log(`  📖 "${bible.title}" · ${bible.genre} · ${bible.tone}`);

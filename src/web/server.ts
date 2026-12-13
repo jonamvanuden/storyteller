@@ -5,6 +5,7 @@ import { createReadStream, existsSync, promises as fs, statSync } from "node:fs"
 import path from "node:path";
 import { DEPENDS_ON, Production, STAGES, type Stage } from "../pipeline.js";
 import { explainProblem } from "./problems.js";
+import { ScriptTooLongError, assertShort } from "../directors/pacing.js";
 import { Project } from "../project.js";
 import { QUALITY_PRESETS, type StorytellerConfig } from "../config.js";
 import type { FetchLike } from "../providers/deepinfra.js";
@@ -236,6 +237,7 @@ export function createStudio(opts: StudioOptions) {
         const body = await readBody(req);
         const script = String(body.script ?? "").trim();
         if (!script) throw new HttpError(400, "script is empty");
+        tooLongForShort(script, body.settings);
         const id = uniqueId(root, slug(String(body.name || script.split(/\s+/).slice(0, 5).join(" "))));
         const p = await Project.create(projectDir(id), script);
         await p.writeJson("settings.json", pickSettings(body.settings));
@@ -297,6 +299,7 @@ export function createStudio(opts: StudioOptions) {
       switch (action) {
         case "script": {
           if (job(id).running) throw new HttpError(409, "busy");
+          tooLongForShort(String(body.script ?? ""), p.has("settings.json") ? await p.readJson<Record<string, unknown>>("settings.json") : {});
           await p.write("script.txt", String(body.script ?? "").trim() + "\n");
           await p.remove("script.original.txt"); // the saved text becomes the new source
           return json(res, { ok: true, note: "re-run from analyze to apply" });
@@ -514,6 +517,17 @@ const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(
 async function workingTitle(p: Project, id: string): Promise<string> {
   const meta = p.has("meta.json") ? await p.readJson<{ workingTitle?: string }>("meta.json").catch(() => null) : null;
   return meta?.workingTitle?.trim() || id;
+}
+
+/** storyteller-short: refuse scripts longer than 60 s of narration (at the film's narration speed). */
+function tooLongForShort(script: string, settings: unknown) {
+  const speed = Number((settings as { speechSpeed?: unknown } | null)?.speechSpeed) || 1;
+  try {
+    assertShort(script, speed);
+  } catch (e) {
+    if (e instanceof ScriptTooLongError) throw new HttpError(400, e.message);
+    throw e;
+  }
 }
 
 /** Studio films always use the best model set (no quality dropdown). */

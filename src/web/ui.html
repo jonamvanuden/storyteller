@@ -375,7 +375,7 @@ function showNew() {
         <div class="field"><label>Working title <i>optional</i></label><input type="text" id="nName" placeholder="the-last-employee">
           <div class="help">Only used as the folder name. The AI gives the film its real title.</div></div>
         <div class="field"><label>Script</label><textarea class="script" id="nScript" placeholder="In 2035, humanity no longer needed to work. At least, that was the promise…"></textarea>
-          <div class="help">The text the narrator reads, word for word. About 150 words ≈ 1 minute of film.<span id="wordCount"></span></div></div>
+          <div class="help">The text the narrator reads, word for word. Shorts are <b>20–60 seconds</b>: about 50–155 words at speed 1. <span id="wordCount"></span></div></div>
       </section>
       ${settingsForm()}
       <section class="sect go">
@@ -386,10 +386,9 @@ function showNew() {
         <div class="help"><b>Create &amp; direct</b> makes the whole film in one go. <b>Create only</b> saves it without spending anything, so you can check settings or run it step by step, e.g. stop after the storyboard, edit shots, then click Resume.</div>
       </section>
     </div>`;
-  $("#nScript").addEventListener("input", () => {
-    const w = $("#nScript").value.split(/\s+/).filter(Boolean).length;
-    $("#wordCount").textContent = w ? ` Your script: ${w} words ≈ ${Math.max(1, Math.round(w / 2.6))} s.` : "";
-  });
+  const count = () => shortMeter($("#nScript").value, $("#wordCount"));
+  $("#nScript").addEventListener("input", count);
+  $("#sSpeed")?.addEventListener("input", count);
   musicModeChanged(); engineChanged(); artChanged();
 }
 async function createFilm(start) {
@@ -691,11 +690,26 @@ function tabSettings() {
   $("#tab").innerHTML = `<div class="grid" style="max-width:980px">
     <div><label>Script${info.originalScript ? " (rewritten for retention)" : ""}</label><textarea class="script" id="eScript">${esc(info.script)}</textarea></div>
     ${info.originalScript ? `<details><summary class="muted" style="cursor:pointer">Show original script</summary><pre class="log" style="white-space:pre-wrap;font-family:Georgia,serif;font-size:14px">${esc(info.originalScript)}</pre></details>` : ""}
+    <div class="help" id="eCount"></div>
     <div class="row"><button class="btn" onclick="saveScript()">Save script</button><span class="muted" style="font-size:12px">After changing the script, re-run from <b>analyze</b>.</span></div>
     <h2>Settings</h2><div class="form">${settingsForm(info.settings || {})}</div>
     <div class="row"><button class="btn" onclick="saveSettings()">Save settings</button><span class="muted" style="font-size:12px">Look → re-run from style · voice/speed → from narrate · art style → re-run from style · rewrite → re-run from analyze · pacing → from storyboard · format/renderer/captions/volume → re-render · camera &amp; FX → re-run from timeline · music choice → Resume.</span></div>
   </div>`;
   musicModeChanged(); engineChanged(); artChanged();
+  const count = () => shortMeter($("#eScript").value, $("#eCount"));
+  $("#eScript").addEventListener("input", count); $("#sSpeed")?.addEventListener("input", count); count();
+}
+/** Live length check: storyteller-short makes 20-60 s films (2.6 words/s at speed 1, as the server estimates). */
+function shortMeter(text, el) {
+  if (!el) return;
+  const w = text.split(/\s+/).filter(Boolean).length;
+  const speed = Number($("#sSpeed")?.value) || 1;
+  const s = Math.round(w / (2.6 * speed));
+  if (!w) { el.innerHTML = ""; return; }
+  const max = Math.floor(60 * 2.6 * speed);
+  el.innerHTML = s > 60
+    ? `<b style="color:var(--err)">${w} words ≈ ${s} s: too long for a short. Cut about ${w - max} words (or raise the narration speed).</b>`
+    : `<b style="color:var(--red)">${w} words ≈ ${s} s</b>${s < 20 ? " · under 20 s, a bit thin for a Short" : " of max 60"}`;
 }
 function tabLog() { $("#tab").innerHTML = `<pre class="log" id="log"></pre>`; renderLog(); const p = $("#log"); p.scrollTop = p.scrollHeight; }
 

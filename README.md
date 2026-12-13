@@ -1,3 +1,7 @@
+> **Branch `storyteller-short`:** 20–60 second films only. Scripts longer than 60 s of narration (2.6 words/s at
+> speed 1, scaled by the narration speed) are refused, in the studio while you type and in the pipeline before anything
+> is drawn.
+
 # storyteller
 
 **Script in, narrated manga film out.** An autonomous AI film director: you hand it a script, it analyses the story,
