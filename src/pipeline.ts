@@ -9,7 +9,8 @@ import { buildWorld, castCharacters } from "./directors/casting-director.js";
 import { storyboard } from "./directors/storyboard-director.js";
 import { STYLE_REFS_DIR, drawPanelWith, styleRefs, type PanelContext } from "./directors/panel-artist.js";
 import { STYLE_REF_COUNT, StylePresets } from "./style-presets.js";
-import { drawSupervisedPanel, type QAReport } from "./directors/continuity-supervisor.js";
+import { drawBestOpener, drawSupervisedPanel, type QAReport } from "./directors/continuity-supervisor.js";
+import type { Semaphore } from "./providers/deepinfra.js";
 import { editTimeline, hookLine } from "./directors/film-editor.js";
 import { SHORT_MIN_SECONDS, assertShort } from "./directors/pacing.js";
 import { renderTimeline } from "./engine/render.js";
@@ -320,6 +321,24 @@ export class Production {
       if (s === "narrate") for (const f of await this.project.list("audio")) if (/^shot_.*\.wav$/.test(f)) await this.project.remove(`audio/${f}`);
       if (s === "render") await this.project.remove("renders");
     }
+  }
+
+  /** Batch mode: share one GPU queue (and one vision queue) between all the shorts in flight. */
+  shareSlots(slots: { image: Semaphore; vision: Semaphore }) {
+    this.di.useSlots(slots);
+  }
+
+  /**
+   * Batch mode: the opening image gets `count` candidates and the best one is kept (needs the art check).
+   * Run after cast and world; the panels stage then skips shot 1 because it exists.
+   */
+  async drawOpener(count = 3) {
+    const board = await this.project.readJson<Storyboard>("storyboard.json");
+    const first = board.shots[0];
+    if (!first || this.project.has(`shots/${first.id}.png`)) return;
+    const ctx = await this.panelContext();
+    if (this.cfg.qa) this.countQA(await drawBestOpener(ctx, first, count));
+    else await drawPanelWith(ctx, first);
   }
 
   /** Regenerate a single shot's panel (and optionally its narration), then re-edit and re-render. */

@@ -266,3 +266,23 @@ parallax layers, continuity QA pass (vision model rejects off-model panels), sel
 ## Style presets (storyteller-short)
 
 The **🎨 Styles** page fixes a look for good. Describe the look, storyteller draws 6 samples on your image server, you pick the 3 that are exactly right and approve them. Those 3 images are frozen. Every film made in that preset (pick it under *Look → Style preset*) draws every portrait, background and panel from the 3 images, plus the character or the location as the 4th reference (the location for wide and establishing shots). The art check compares each panel against the style images. Presets live in `style-presets/` (`STORYTELLER_STYLE_PRESETS`), and each film keeps its own copy in `style-refs/`.
+
+## Batch: 100 shorts in one go (storyteller-short)
+
+Open **📦 Batch** in the studio (or use `storyteller batch …`). Storyteller brainstorms hooks (questions, statements and story openings, spread across proven genres), and you tick the ones you like. After that it runs without stopping for your approval:
+
+| phase | what | uses |
+|---|---|---|
+| script | idea → 20–60 s narration, hook as line 1 (retries until it fits) | LLM |
+| story | story bible + the batch's style preset | LLM |
+| storyboard | storyboards with the hook rules for shot 1 | LLM |
+| cast | portraits + backgrounds from the 3 style images | GPU |
+| opener | **3 candidate first screens per short, the art check keeps the best** | GPU + vision |
+| panels | every other panel + art check | GPU + vision |
+| narrate | every voice | TTS |
+| music | every score | music |
+| render | the normal timeline + Remotion render, unchanged | CPU |
+
+Each phase finishes for every short before the next one starts, so the image model, voice and music model each run in one block. One GPU queue is shared by the whole batch. A short that fails a phase drops out and the others carry on. Stop at any time: running the batch again continues where it stopped. Each short is a normal project folder (`batches/<batch>/shorts/<short>/`) that the studio can open for a fix.
+
+**Modular:** every phase is a small module with the same shape (`src/batch/types.ts`: `id`, `resource`, `concurrency`, `done()`, `run()`), listed in order in `src/batch/phases/index.ts`. To skip or tune a phase for one batch, edit `batch.json → phases.<id>` (`skip`, `concurrency`, `options`, e.g. `opener.options.candidates`, `script.options.seconds`).

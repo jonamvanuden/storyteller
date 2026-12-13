@@ -19,6 +19,14 @@ Usage
   storyteller render <project>                                   re-render from timeline.json (no API calls)
   storyteller status <project>
 
+Batch: 100 shorts in one go (ideas → you pick → scripts → storyboards → images → voices → music → MP4s)
+  storyteller batch new "<name>" [--ideas 100] [--preset <style-preset>] [--speed 1.3] [--local-images]
+  storyteller batch ideas <batch>                 list the ideas (brainstorms them first if there are none)
+  storyteller batch pick <batch> i001,i004,...    the ideas you like (or "all")
+  storyteller batch run <batch>                   run every phase over every picked idea (resumable)
+  storyteller batch status <batch>
+  Batches live in ./batches (STORYTELLER_BATCHES). Each short is a normal project folder the studio can open.
+
 Music library (build once, every film picks from it: no new AI score per film)
   storyteller music list
   storyteller music add "<label>" [--hint "<description>"] [--tags a,b] [--mood m] [--seconds 180] [--prompt "<exact ACE-Step tags>"]
@@ -108,12 +116,15 @@ async function main() {
       host: { type: "string" },
       projects: { type: "string" },
       "no-open": { type: "boolean" },
+      ideas: { type: "string" },
+      preset: { type: "string" },
       help: { type: "boolean", short: "h" },
     },
   });
   const [cmd, target, extra] = positionals;
   if (cmd === "studio") return studio(v);
   if (cmd === "music") return music(target, extra, v);
+  if (cmd === "batch") return batchCmd(target, extra, positionals[3], v);
   if (v.help || !cmd || !target) {
     console.log(HELP);
     process.exit(cmd ? 1 : 0);
@@ -185,6 +196,56 @@ async function main() {
     case "status": {
       for (const s of await new Production(target, cfg).status()) console.log(`${s.done ? "✓" : "·"} ${s.stage}`);
       break;
+    }
+    default:
+      console.log(HELP);
+      process.exit(1);
+  }
+}
+
+async function batchCmd(sub: string | undefined, id: string | undefined, arg: string | undefined, v: Record<string, unknown>) {
+  const { BatchRunner, BatchStore } = await import("./batch/index.js");
+  const store = new BatchStore(path.resolve(process.env.STORYTELLER_BATCHES ?? "batches"));
+  const need = () => {
+    if (!id) throw new Error(`usage: storyteller batch ${sub} <batch>`);
+    return id;
+  };
+  switch (sub) {
+    case "new": {
+      const settings: Partial<StorytellerConfig> = {
+        ...(v.preset ? { stylePreset: String(v.preset) } : {}),
+        ...(v.speed ? { speechSpeed: Number(v.speed) } : {}),
+        ...(v["local-images"] ? { imageProvider: "local" as const } : {}),
+      };
+      const b = await store.create(id ?? "batch", settings, Number(v.ideas ?? 100));
+      console.log(`batch ${b.id} created: next, storyteller batch ideas ${b.id}`);
+      return;
+    }
+    case "ideas": {
+      let b = await store.get(need());
+      if (!b.ideas.length) b = await new BatchRunner(store, b.id).brainstorm();
+      for (const i of b.ideas) console.log(`${i.picked ? "[x]" : "[ ]"} ${i.id}  ${i.hook}\n        ${i.genre} · ${i.premise}`);
+      return;
+    }
+    case "pick": {
+      const b = await store.get(need());
+      const ids = arg === "all" ? b.ideas.map((i) => i.id) : String(arg ?? "").split(",").map((x) => x.trim()).filter(Boolean);
+      const out = await store.pick(b.id, ids);
+      console.log(`${out.items.length} shorts picked: storyteller batch run ${b.id}`);
+      return;
+    }
+    case "run": {
+      const runner = new BatchRunner(store, need());
+      process.once("SIGINT", () => runner.stop());
+      await runner.run();
+      return;
+    }
+    case "status": {
+      const runner = new BatchRunner(store, need());
+      const b = await store.get(need());
+      console.log(`${b.name} · ${b.state} · ${b.items.length} shorts`);
+      for (const p of await runner.progress()) console.log(`  ${p.id.padEnd(11)} ${p.done}/${p.total} done${p.failed ? ` · ${p.failed} failed` : ""}${p.running ? ` · ${p.running} running` : ""}`);
+      return;
     }
     default:
       console.log(HELP);

@@ -80,6 +80,8 @@ export interface StorytellerConfig {
   musicLibrary: string;
   /** Folder with the style presets (storyteller-short). */
   stylePresetsDir: string;
+  /** Where batches live (batches/<id>/batch.json + shorts/). */
+  batchesDir: string;
   /** The film's style preset id: its frozen style text and 3 reference images replace the AI art director. */
   stylePreset?: string | null;
   /** Save every new AI score into the music library, so it grows by itself. */
@@ -252,6 +254,7 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     musicMode: (["ai", "file", "none", "library"].includes(env.STORYTELLER_MUSIC_MODE ?? "") ? env.STORYTELLER_MUSIC_MODE : "ai") as StorytellerConfig["musicMode"],
     musicLibrary: path.resolve(e("STORYTELLER_MUSIC_LIBRARY") ?? "music-library"),
     stylePresetsDir: path.resolve(e("STORYTELLER_STYLE_PRESETS") ?? "style-presets"),
+    batchesDir: path.resolve(e("STORYTELLER_BATCHES") ?? "batches"),
     stylePreset: e("STORYTELLER_STYLE_PRESET") ?? null,
     saveScoresToLibrary: e("STORYTELLER_SAVE_SCORES") !== "0",
     music: null,

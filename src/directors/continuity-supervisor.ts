@@ -195,4 +195,36 @@ export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot): Promis
   return report;
 }
 
+/**
+ * The opening image, batch mode: draw `count` candidates, judge each one with the hook rules, keep the best.
+ * If none of them passes, fall back to the normal redraw loop (with the hook's extra tries).
+ */
+export async function drawBestOpener(ctx: PanelContext, shot: Shot, count = 3): Promise<QAReport> {
+  const { project, log } = ctx;
+  const attempts: Attempt[] = await Promise.all(
+    Array.from({ length: count }, async (_, i) => {
+      const out = `shots/.qa/${shot.id}-opener${i + 1}.png`;
+      const drawn = await drawPanelWith(ctx, shot, { out });
+      const a: Attempt = { attempt: i + 1, mode: drawn.mode, file: out, review: null };
+      try {
+        a.review = await reviewPanel(ctx, shot, project.p(out));
+      } catch (e) {
+        a.error = (e as Error).message.slice(0, 200);
+      }
+      return a;
+    }),
+  );
+  const scores = attempts.map((a) => (a.review ? `${a.review.score}${a.review.pass ? "✓" : "✗"}` : "?")).join(" · ");
+  const best = attempts.reduce((b, a) => (score(a) > score(b) ? a : b), attempts[0]!);
+  if (!best.review?.pass && attempts.some((a) => a.review)) {
+    log(`  🪝 ${shot.id}: ${count} openers drawn (${scores}), none strong enough → redrawing with the hook rules`);
+    return drawSupervisedPanel(ctx, shot);
+  }
+  log(`  🪝 ${shot.id}: ${count} openers drawn (${scores}) → kept #${best.attempt}`);
+  await fs.copyFile(project.p(best.file), project.p(`shots/${shot.id}.png`));
+  const report: QAReport = { shotId: shot.id, passed: Boolean(best.review?.pass) || !best.review, chosen: best.attempt, score: best.review?.score ?? null, attempts };
+  await project.writeJson(`shots/.qa/${shot.id}.json`, report);
+  return report;
+}
+
 const score = (a: Attempt) => (a.review ? a.review.score - (a.review.hard.length ? 5 : 0) : -1);

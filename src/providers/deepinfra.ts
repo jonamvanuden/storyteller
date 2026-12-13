@@ -112,6 +112,15 @@ export class DeepInfra {
     if (!cfg.apiKey) throw new Error("Missing DeepInfra key: set DEEPINFRA_API_KEY");
   }
 
+  /**
+   * Share the GPU and vision queues with other films (batch mode): several shorts in flight still send
+   * one image at a time to the image server on your PC.
+   */
+  useSlots(slots: { image: Semaphore; vision: Semaphore }) {
+    this.imageSlots = slots.image;
+    this.visionSlots = slots.vision;
+  }
+
   private url(path: string, base = this.cfg.baseUrl) {
     return base.replace(/\/$/, "") + path;
   }

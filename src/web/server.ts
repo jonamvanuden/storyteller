@@ -7,6 +7,7 @@ import { DEPENDS_ON, Production, STAGES, type Stage } from "../pipeline.js";
 import { explainProblem } from "./problems.js";
 import { ScriptTooLongError, assertShort } from "../directors/pacing.js";
 import { SAMPLE_COUNT, SAMPLE_SUBJECTS, StylePresets, samplePrompt, type StylePreset } from "../style-presets.js";
+import { createBatchRoutes } from "./batch-routes.js";
 import { DeepInfra } from "../providers/deepinfra.js";
 import { directArt } from "../directors/art-director.js";
 import { Project } from "../project.js";
@@ -195,6 +196,7 @@ export function createStudio(opts: StudioOptions) {
   }
 
   // ─── Style presets: describe a style, draw samples on the image server, approve 3, frozen ───────────
+  const batches = createBatchRoutes(opts);
   const presets = () => new StylePresets(loadConfig(opts.baseConfig ?? {}).stylePresetsDir);
   const styleJobs = new Map<string, { running: boolean; drawn: number; total: number; error: string | null }>();
   const presetView = (p: StylePreset) => ({
@@ -296,7 +298,10 @@ export function createStudio(opts: StudioOptions) {
       return serveFile(req, res, file);
     }
 
+    if (parts[0] === "batch-files" && parts[1] && method === "GET") return serveFile(req, res, batches.file(parts[1], parts.slice(2).join("/")));
+
     if (parts[0] !== "api") throw new HttpError(404, "not found");
+    if (parts[1] === "batches") return batches.handle(req, res, parts.slice(2), method);
 
     if (parts[1] === "styles") return handleStyles(req, res, parts.slice(2), method);
 
@@ -469,7 +474,7 @@ export function createStudio(opts: StudioOptions) {
   };
 }
 
-class HttpError extends Error {
+export class HttpError extends Error {
   constructor(
     public status: number,
     message: string,
@@ -478,7 +483,7 @@ class HttpError extends Error {
   }
 }
 
-function json(res: http.ServerResponse, data: unknown, status = 200) {
+export function json(res: http.ServerResponse, data: unknown, status = 200) {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(data));
 }
@@ -494,7 +499,7 @@ async function readRaw(req: http.IncomingMessage, limit: number): Promise<Buffer
   return Buffer.concat(chunks);
 }
 
-async function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
+export async function readBody(req: http.IncomingMessage): Promise<Record<string, unknown>> {
   let raw = "";
   for await (const chunk of req) {
     raw += chunk;
@@ -590,7 +595,7 @@ async function listFiles(dir: string) {
   return out;
 }
 
-function serveFile(req: http.IncomingMessage, res: http.ServerResponse, file: string) {
+export function serveFile(req: http.IncomingMessage, res: http.ServerResponse, file: string) {
   const size = statSync(file).size;
   const type = MIME[path.extname(file).toLowerCase()] ?? "application/octet-stream";
   const range = req.headers.range?.match(/bytes=(\d*)-(\d*)/);

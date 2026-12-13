@@ -51,6 +51,22 @@
   .sample.on { border-color: var(--red); box-shadow: 0 0 10px var(--red); }
   .sample .n { position: absolute; top: 6px; left: 6px; background: var(--red); color: #000; font-weight: 800; padding: 1px 7px; font-size: 12px; }
   .frozen { color: var(--red); font-weight: 700; }
+  .ideas { display: grid; gap: 4px; }
+  .idea { display: grid; grid-template-columns: 22px 1fr; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); cursor: pointer; background: var(--ink2); }
+  .idea.on { border-color: var(--red); background: #04170a; }
+  .idea .h { font-weight: 700; }
+  .idea .pr { color: var(--dim); font-size: 12px; margin-top: 2px; }
+  .genre { color: var(--red2); font-size: 11px; text-transform: uppercase; letter-spacing: .1em; margin: 14px 0 4px; }
+  .phases { display: grid; gap: 6px; }
+  .ph { display: grid; grid-template-columns: 110px 1fr 90px; gap: 10px; align-items: center; font-size: 13px; }
+  .bar { height: 8px; background: var(--ink3); border: 1px solid var(--line); }
+  .bar i { display: block; height: 100%; background: var(--red); box-shadow: 0 0 8px var(--red); }
+  .shorts { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; }
+  .short { border: 1px solid var(--line); background: #000; font-size: 11px; }
+  .short img, .short .ph0 { width: 100%; aspect-ratio: 9 / 16; object-fit: cover; display: block; background: var(--ink3); }
+  .short .t { padding: 5px 6px; }
+  .short.bad { border-color: var(--err); }
+  .logbox { font: 12px/1.45 ui-monospace, monospace; background: #000; border: 1px solid var(--line); padding: 10px; max-height: 260px; overflow: auto; white-space: pre-wrap; color: var(--dim); }
   .pitem .m { font-size: 11px; color: var(--dim); display: flex; gap: 8px; align-items: center; margin-top: 2px; }
   .bar { height: 3px; background: var(--line); margin-top: 6px; }
   .bar i { display: block; height: 100%; background: var(--red); }
@@ -161,6 +177,7 @@
   <aside>
     <button class="btn primary new" onclick="showNew()">+ New film</button>
     <button class="btn new" onclick="showStyles()">🎨 Styles</button>
+    <button class="btn new" onclick="showBatches()">📦 Batch: 100 shorts</button>
     <div class="plist" id="plist"></div>
   </aside>
   <main id="main"></main>
@@ -389,7 +406,7 @@ function readSettings() {
 // ─── Styles: describe a look, draw samples, approve 3, frozen ─────────────────────────────
 state.stylePick = {};
 async function showStyles() {
-  state.current = null; closeStream(); clearInterval(state.stylePoll);
+  state.current = null; closeStream(); clearInterval(state.stylePoll); clearTimeout(state.batchPoll);
   await loadProjects();
   const list = await api("/api/styles").catch((e) => { toast(e.message); return []; });
   const fam = (state.artStyles.length ? state.artStyles : [{ id: "manga", label: "Manga" }]).map((a) => `<option value="${a.id}">${esc(a.label)}</option>`).join("");
@@ -447,7 +464,114 @@ async function deleteStyle(id) {
   try { await api(`/api/styles/${id}`, { method: "DELETE" }); await health(); showStyles(); } catch (e) { toast(e.message); }
 }
 
+// ─── Batch: ideas → you tick → every phase over every short → MP4s ───────────────────────
+state.batchPick = null;
+async function showBatches() {
+  state.current = null; closeStream(); clearTimeout(state.batchPoll); clearInterval(state.stylePoll);
+  await loadProjects();
+  const list = await api("/api/batches").catch((e) => { toast(e.message); return []; });
+  const presets = state.stylePresets || [];
+  $("#main").innerHTML = `
+    <h1>Batch</h1>
+    <p class="logline">Storyteller brainstorms hooks, you tick the ones you like, then it makes them all phase by phase: every script, then every storyboard (first screen first), then every image on your PC, then every voice, every score, and the MP4s. Stop any time: it continues where it stopped.</p>
+    <div class="form">
+      <section class="sect">
+        <h3><span>+</span> New batch</h3>
+        <div class="grid g2">
+          <div class="field"><label>Name</label><input type="text" id="bName" placeholder="e.g. December horror run"></div>
+          <div class="field"><label>Ideas to brainstorm</label><input type="number" id="bCount" value="100" min="10" max="300"></div>
+          <div class="field"><label>Style preset</label><select id="bPreset">${presets.length ? presets.map((p) => `<option value="${p.id}">🔒 ${esc(p.name)}</option>`).join("") : '<option value="">No approved style yet: make one on the Styles page</option>'}</select></div>
+          <div class="field"><label>Narration speed</label><input type="number" id="bSpeed" value="1.2" min="0.7" max="2" step="0.1"></div>
+          <div class="field"><label>Music</label><select id="bMusic"><option value="ai">New AI score per short</option><option value="library">From my music library</option><option value="none">No music</option></select></div>
+          <div class="field"><label>Images</label><select id="bImages"><option value="local">Klein 4B on my PC</option><option value="deepinfra">DeepInfra</option></select></div>
+        </div>
+        <div class="row"><button class="btn primary" onclick="createBatch()">Create &amp; brainstorm</button></div>
+      </section>
+      ${list.map((b) => `<section class="sect" style="cursor:pointer" onclick="openBatch('${b.id}')"><h3>${esc(b.name)} <span class="muted" style="font-weight:400;font-size:12px">${b.state}${b.busy ? ` · <span class="pulse">${b.busy}</span>` : ""}</span></h3>
+        <div class="muted" style="font-size:13px">${b.ideas} ideas · ${b.shorts} picked · ${b.rendered} rendered</div></section>`).join("") || '<div class="empty">No batches yet.</div>'}
+    </div>`;
+}
+async function createBatch() {
+  try {
+    const b = await api("/api/batches", { method: "POST", body: { name: $("#bName").value, ideaCount: Number($("#bCount").value), settings: { stylePreset: $("#bPreset").value, speechSpeed: Number($("#bSpeed").value), musicMode: $("#bMusic").value, imageProvider: $("#bImages").value } } });
+    openBatch(b.id);
+  } catch (e) { toast(e.message); }
+}
+async function openBatch(id) {
+  clearTimeout(state.batchPoll);
+  let b;
+  try { b = await api(`/api/batches/${id}`); } catch (e) { toast(e.message); return showBatches(); }
+  if (!state.batchPick || state.batchPick.id !== id) state.batchPick = { id, ids: new Set(b.ideas.filter((i) => i.picked).map((i) => i.id)) };
+  const pick = state.batchPick.ids;
+  const started = b.shorts.some((s) => Object.keys(s.phases).length);
+  const brainstorming = b.busy?.task === "ideas";
+  let body = "";
+  if (!started && b.busy?.task !== "run") {
+    let genre = "";
+    const ideas = b.ideas.map((i) => {
+      const head = i.genre !== genre ? `<div class="genre">${esc((genre = i.genre))}</div>` : "";
+      return `${head}<div class="idea ${pick.has(i.id) ? "on" : ""}" onclick="toggleIdea('${id}','${i.id}')"><div>${pick.has(i.id) ? "☑" : "☐"}</div><div><div class="h">${esc(i.hook)}</div><div class="pr">${esc(i.premise)}</div></div></div>`;
+    }).join("");
+    body = `<section class="sect">
+      <h3><span>1</span> Tick the hooks you like <span class="muted" style="font-weight:400;font-size:12px">${pick.size} of ${b.ideas.length} picked</span></h3>
+      ${brainstorming ? `<div class="pulse">brainstorming ${b.ideaCount} hooks…</div>` : ""}
+      <div class="row"><button class="btn small" onclick="pickAll('${id}', true)">All</button><button class="btn small" onclick="pickAll('${id}', false)">None</button><button class="btn small" ${b.busy ? "disabled" : ""} onclick="moreIdeas('${id}')">Brainstorm again (keeps your ticks)</button></div>
+      <div class="ideas">${ideas || '<div class="muted">No ideas yet.</div>'}</div>
+      <div class="row" style="margin-top:14px"><button class="btn primary" ${pick.size && !b.busy ? "" : "disabled"} onclick="startBatch('${id}')">Make these ${pick.size} shorts</button></div>
+    </section>`;
+  } else {
+    const running = b.busy?.task === "run";
+    const phases = b.progress.map((p) => `<div class="ph"><div>${b.busy?.phase === p.id ? `<span class="pulse">▶ ${p.id}</span>` : p.id}</div><div class="bar"><i style="width:${p.total ? (100 * p.done) / p.total : 0}%"></i></div><div class="muted">${p.done}/${p.total}${p.failed ? ` · <span style="color:var(--err)">${p.failed}✗</span>` : ""}</div></div>`).join("");
+    const shorts = b.shorts.map((s) => {
+      const failed = Object.entries(s.phases).find(([, r]) => r.status === "failed");
+      return `<div class="short ${failed ? "bad" : ""}">${s.opener ? `<img src="${s.opener}" onclick="zoom('${s.opener}')">` : '<div class="ph0"></div>'}
+        <div class="t">${esc(s.hook)}${s.film ? `<br><a href="${s.film}" target="_blank">▶ MP4</a>` : ""}${failed ? `<br><span style="color:var(--err)" title="${esc(failed[1].error || "")}">✗ ${failed[0]}</span>` : ""}</div></div>`;
+    }).join("");
+    body = `<section class="sect">
+      <h3><span>2</span> Production</h3>
+      <div class="row">${running ? `<button class="btn" onclick="stopBatch('${id}')">■ Stop</button>` : `<button class="btn primary" onclick="startBatch('${id}', true)">${b.state === "done" ? "Run again (only what's missing)" : "Continue"}</button>`}</div>
+      ${b.error ? `<div style="color:var(--err)">✗ ${esc(b.error)}</div>` : ""}
+      <div class="phases">${phases}</div>
+    </section>
+    <section class="sect"><h3>Shorts</h3><div class="shorts">${shorts}</div></section>`;
+  }
+  $("#main").innerHTML = `
+    <h1>${esc(b.name)}</h1>
+    <p class="logline">${b.state} · ${b.settings.stylePreset ? `style 🔒 ${esc(b.settings.stylePreset)}` : "no style preset"} · speed ${b.settings.speechSpeed || 1} · <a href="#" onclick="showBatches();return false">all batches</a> · <a href="#" onclick="deleteBatch('${id}');return false">delete</a></p>
+    <div class="form">${body}
+      <section class="sect"><h3>Log</h3><div class="logbox" id="bLog">${esc(b.log.join("\n")) || "…"}</div></section>
+    </div>`;
+  const lb = $("#bLog"); if (lb) lb.scrollTop = lb.scrollHeight;
+  if (b.busy) state.batchPoll = setTimeout(() => openBatch(id), 3000);
+}
+function toggleIdea(id, ideaId) {
+  const s = state.batchPick.ids;
+  s.has(ideaId) ? s.delete(ideaId) : s.add(ideaId);
+  openBatch(id);
+}
+async function pickAll(id, on) {
+  const b = await api(`/api/batches/${id}`);
+  state.batchPick = { id, ids: new Set(on ? b.ideas.map((i) => i.id) : []) };
+  openBatch(id);
+}
+async function moreIdeas(id) {
+  try { await api(`/api/batches/${id}/pick`, { method: "POST", body: { ids: [...state.batchPick.ids] } }); await api(`/api/batches/${id}/ideas`, { method: "POST", body: {} }); openBatch(id); } catch (e) { toast(e.message); }
+}
+async function startBatch(id, resume) {
+  try {
+    if (!resume) await api(`/api/batches/${id}/pick`, { method: "POST", body: { ids: [...state.batchPick.ids] } });
+    await api(`/api/batches/${id}/run`, { method: "POST", body: {} });
+    openBatch(id);
+  } catch (e) { toast(e.message); }
+}
+async function stopBatch(id) { try { await api(`/api/batches/${id}/stop`, { method: "POST", body: {} }); toast("Stopping: shorts in flight finish their step"); openBatch(id); } catch (e) { toast(e.message); } }
+async function deleteBatch(id) {
+  if (!confirm("Delete this batch and all its shorts?")) return;
+  try { await api(`/api/batches/${id}`, { method: "DELETE" }); showBatches(); } catch (e) { toast(e.message); }
+}
+
 function showNew() {
+  clearTimeout(state.batchPoll);
   closeStream(); state.current = null; state.info = null; loadProjects();
   $("#main").innerHTML = `
     <h1>New film</h1>
@@ -485,6 +609,7 @@ async function createFilm(start) {
 }
 
 async function openProject(id, tab) {
+  clearTimeout(state.batchPoll);
   if (state.current !== id) { closeStream(); state.logs = []; state.current = id; openStream(id); }
   if (tab) state.tab = tab;
   await refresh();
