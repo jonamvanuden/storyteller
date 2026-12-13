@@ -343,12 +343,13 @@ export class Production {
           await p.remove("script.original.txt");
           this.log("  restored the original script");
         }
-        const bible = await analyzeStory(this.di, await p.readText("script.txt"));
+        const { bible, uncast } = await analyzeStory(this.di, await p.readText("script.txt"));
         await p.writeJson("story-bible.json", bible);
         this.log(`  📖 "${bible.title}" · ${bible.genre} · ${bible.tone}`);
         this.log(`     arc: ${bible.emotionalArc.join(" → ")} · narrator: ${bible.narrator.persona} (${bible.narrator.gender})`);
         for (const c of bible.characters) this.log(`  👤 ${c.name} (${c.role}${c.age ? `, ${c.age}` : ""}): ${clip(`${c.appearance}${c.outfit ? `; ${c.outfit}` : ""}`, 110)}`);
         for (const l of bible.locations) this.log(`  📍 ${l.name}: ${clip(l.description, 100)}`);
+        for (const c of uncast) this.log(`  👻 ${c.name}: no fixed look to draw a portrait from, so not cast; drawn per shot from the script`);
         break;
       }
       case "style": {

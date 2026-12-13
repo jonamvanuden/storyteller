@@ -7,7 +7,7 @@ import type { Project } from "../project.js";
 import { colorClause, ONE_IMAGE_FIX } from "../prompts.js";
 import { getArtStyle } from "../styles.js";
 import type { Style } from "../types.js";
-import { ISSUE_CODES, ReviewSchema, type IssueCode, type Review } from "./continuity-supervisor.js";
+import { ISSUE_CODES, ReviewSchema, SAME_PROBLEM_LIMIT, stuckOn, type IssueCode, type Review } from "./continuity-supervisor.js";
 
 /**
  * Cast portraits and location backgrounds are the references every later panel is drawn from, so a
@@ -118,6 +118,11 @@ export async function drawCheckedReference(
     }
     if (n === cfg.qaRetries) {
       log(`  ⚠ ${what}: still off after ${n + 1} attempts (${r.issues.join(", ") || `score ${r.score}`}); keeping the best one`);
+      break;
+    }
+    const stuck = stuckOn(attempts.map((x) => x.review));
+    if (stuck.length) {
+      log(`  ⚠ ${what}: ${stuck.join(", ")} ${SAME_PROBLEM_LIMIT} times in a row, more redraws won't change it; keeping the best of ${n + 1}`);
       break;
     }
     fix = [r.fix, r.issues.includes("multi_panel") ? ONE_IMAGE_FIX : ""].filter(Boolean).join(" ");

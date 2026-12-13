@@ -90,6 +90,19 @@ export async function reviewPanel(ctx: PanelContext, shot: Shot, file: string): 
   return { ...raw, issues, hard, pass: raw.score >= cfg.qaThreshold && hard.length === 0 };
 }
 
+/** After the same problem this many times in a row, more redraws will not fix it (the prompt itself causes it). */
+export const SAME_PROBLEM_LIMIT = 3;
+
+/**
+ * The problems found in each of the last SAME_PROBLEM_LIMIT failed reviews (empty = keep trying).
+ * E.g. blood on a portrait three times running: the style prompt asks for it, a 4th draw won't differ.
+ */
+export function stuckOn(reviews: (Review | null)[]): string[] {
+  const last = reviews.slice(-SAME_PROBLEM_LIMIT);
+  if (last.length < SAME_PROBLEM_LIMIT || last.some((r) => !r || r.pass || !r.issues.length)) return [];
+  return last.slice(1).reduce((common, r) => common.filter((i) => r!.issues.includes(i)), [...last[0]!.issues]);
+}
+
 /** Pick the next drawing strategy from what went wrong. */
 export function nextMode(prev: PanelMode, issues: string[], hasChars: boolean): PanelMode {
   if (issues.includes("multi_panel") || issues.includes("duplicate_character")) return hasChars ? "single-ref" : "text";
@@ -130,6 +143,11 @@ export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot): Promis
     }
     if (n === cfg.qaRetries) {
       log(`  ⚠ ${shot.id}: still off after ${n + 1} attempts (${r.issues.join(", ") || `score ${r.score}`}); keeping the best one`);
+      break;
+    }
+    const stuck = stuckOn(attempts.map((x) => x.review));
+    if (stuck.length) {
+      log(`  ⚠ ${shot.id}: ${stuck.join(", ")} ${SAME_PROBLEM_LIMIT} times in a row, more redraws won't change it; keeping the best of ${n + 1}`);
       break;
     }
     mode = nextMode(drawn.mode, r.issues, chars.length > 0);

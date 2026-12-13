@@ -49,8 +49,19 @@ export function characterPrompt(c: StoryBible["characters"][number]) {
   return `${c.name}: ${age}${c.appearance}${c.outfit ? `, wearing ${c.outfit}` : ""}`;
 }
 
+/** The character's own description mentions injuries, so the portrait may show them. */
+const HURT = /\b(blood\w*|wound\w*|injur\w*|scar\w*|bruis\w*|bandage\w*|burn(ed|t|s)?|cut on|gash\w*|bleeding|stitches|black eye)\b/i;
+
+/**
+ * A horror or noir style ("gritty", "psychological horror") makes Klein add blood and wounds to a plain portrait,
+ * and every panel of that character then copies them. The reference shows the character clean and calm.
+ */
+export function cleanPortraitClause(c: StoryBible["characters"][number]) {
+  return HURT.test(`${c.appearance} ${c.outfit ?? ""}`) ? "" : " Clean and unhurt: clean skin, clean clothes, calm neutral face, a plain character design sheet look.";
+}
+
 export function masterPortraitPrompt(style: Style, c: StoryBible["characters"][number], fix?: string) {
-  return `${styleClause(style)}. Character reference portrait: one single full-frame illustration of one person alone, front-facing upper body, neutral expression, plain white background, clear readable design. ${characterPrompt(c)}.${fix ? ` IMPORTANT: ${fix}` : ""}${avoidClause(style)}`;
+  return `${styleClause(style)}. Character reference portrait: one single full-frame illustration of one person alone, front-facing upper body, neutral expression, plain white background, clear readable design. ${characterPrompt(c)}.${cleanPortraitClause(c)}${fix ? ` IMPORTANT: ${fix}` : ""}${avoidClause(style)}`;
 }
 
 export function locationPrompt(style: Style, l: StoryBible["locations"][number], fix?: string) {
