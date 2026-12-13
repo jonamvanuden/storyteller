@@ -1,6 +1,11 @@
 > **Branch `storyteller-short`:** 20–60 second films only. Scripts longer than 60 s of narration (2.6 words/s at
 > speed 1, scaled by the narration speed) are refused, in the studio while you type and in the pipeline before anything
 > is drawn.
+>
+> Images come from **FLUX.2 Klein 4B on your own PC** by default: run the `serverless_klein4b` worker's `server.py`
+> locally (same `/v1/images` API) and storyteller talks to `http://127.0.0.1:8000`, or set `STORYTELLER_IMAGE_URL`.
+> Untick "Draw images with Klein 4B on my PC" (or `STORYTELLER_IMAGE_PROVIDER=deepinfra`) to draw on DeepInfra. Story,
+> art check, narrator and music stay on DeepInfra.
 
 # storyteller
 

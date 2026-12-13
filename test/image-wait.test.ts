@@ -140,7 +140,25 @@ describe("the film log and the studio status", () => {
 
   it("the studio page shows the badge with a ticking timer", async () => {
     const { UI_HTML } = await import("../src/web/ui.js");
-    expect(UI_HTML).toContain("Waiting for a GPU worker on RunPod");
+    expect(UI_HTML).toContain("Waiting for the image server");
     expect(UI_HTML).toContain("data-since");
+  });
+});
+
+describe("storyteller-short: Klein on your PC", () => {
+  it("says the PC's image server isn't answering (not 'waiting for a RunPod GPU')", async () => {
+    let pings = 0;
+    const fetchImpl = (async (url: string) => {
+      if (url.endsWith("/ping")) {
+        if (pings++ < 2) throw Object.assign(new Error("connect ECONNREFUSED"), { name: "TypeError" });
+        return new Response("{}", { status: 200 });
+      }
+      return ok({ data: [{ b64_json: PNG.toString("base64") }] });
+    }) as unknown as typeof fetch;
+    const di = new DeepInfra(loadConfig({ apiKey: "di", imageProvider: "local", imageBaseUrl: "http://127.0.0.1:8000", imageWaitPollMs: 1 }), fetchImpl);
+    const messages: string[] = [];
+    di.onWait = (w) => w?.message && messages.push(w.message);
+    await di.generateImage("p", "768x1344");
+    expect(messages[0]).toBe("the image server on your PC (http://127.0.0.1:8000) is not answering: start Klein 4B there");
   });
 });

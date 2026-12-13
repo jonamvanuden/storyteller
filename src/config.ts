@@ -169,7 +169,13 @@ export const QUALITY_PRESETS: Record<Quality, QualityPreset> = {
 export function defaultImageProvider(env: NodeJS.ProcessEnv = process.env): "deepinfra" | "local" {
   const p = env.STORYTELLER_IMAGE_PROVIDER?.trim();
   if (p === "local" || p === "deepinfra") return p;
-  return env.STORYTELLER_IMAGE_URL?.trim() ? "local" : "deepinfra";
+  // storyteller-short: images come from Klein 4B on your own PC (STORYTELLER_IMAGE_URL, default http://127.0.0.1:8000)
+  return "local";
+}
+
+/** A RunPod serverless URL (idle timeout, cold starts, GPU queue) rather than a server on your own PC. */
+export function isRunpodUrl(url: string) {
+  return /\.runpod\.(ai|net|io)\b/i.test(url);
 }
 
 /** Art-check redraws per panel when images run on your own RunPod / local server. */
@@ -209,7 +215,8 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     // RunPod: a panel is ~3 s on the GPU but ~20 s in the art check; queue them all so the GPU never waits for a review
     panelConcurrency: Number(e("STORYTELLER_PANEL_CONCURRENCY") ?? (local ? 1000 : 3)),
     visionConcurrency: Number(e("STORYTELLER_VISION_CONCURRENCY") ?? 4),
-    keepWarmSeconds: Number(e("STORYTELLER_KEEP_WARM_S") ?? (local ? 3 : 0)),
+    // only RunPod scales an idle worker down; a server on your PC needs no keep-warm
+    keepWarmSeconds: Number(e("STORYTELLER_KEEP_WARM_S") ?? (local && isRunpodUrl(e("STORYTELLER_IMAGE_URL") ?? o.imageBaseUrl ?? "") ? 3 : 0)),
     imageWaitMinutes: Number(e("STORYTELLER_IMAGE_WAIT_MINUTES") ?? 60),
     imageFallbackMinutes: Number(e("STORYTELLER_IMAGE_FALLBACK_MINUTES") ?? 0),
     fallbackImageModel: e("STORYTELLER_FALLBACK_IMAGE_MODEL") ?? "black-forest-labs/FLUX-2-klein-4b",

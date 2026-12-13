@@ -6,7 +6,10 @@ const PNG = Buffer.from("fakepng");
 const ok = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
 
 const ENV_KEYS = ["STORYTELLER_IMAGE_PROVIDER", "STORYTELLER_IMAGE_URL", "STORYTELLER_LOCAL_IMAGE_MODEL", "STORYTELLER_IMAGE_KEY", "STORYTELLER_IMAGE_CONCURRENCY", "STORYTELLER_IMAGE_MODEL", "STORYTELLER_EDIT_MODEL", "STORYTELLER_EDIT_FALLBACK_MODEL"];
-afterEach(() => ENV_KEYS.forEach((k) => delete process.env[k]));
+afterEach(() => {
+  ENV_KEYS.forEach((k) => delete process.env[k]);
+  process.env.STORYTELLER_IMAGE_PROVIDER = "deepinfra"; // the test default (test/setup-env.ts)
+});
 
 describe("image provider config", () => {
   it("defaults to DeepInfra with the preset models", () => {

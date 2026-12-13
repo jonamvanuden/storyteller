@@ -93,9 +93,10 @@ describe("keep-warm: tiny images only when the queue has run dry", () => {
     expect(seen.filter((s) => s.size === "256x256")).toHaveLength(0);
   }, 10_000);
 
-  it("is off on DeepInfra", () => {
-    expect(loadConfig({ apiKey: "k" }).keepWarmSeconds).toBe(0);
-    expect(local().keepWarmSeconds).toBe(3);
+  it("is off on DeepInfra and on your own PC (no idle timeout there); on for a RunPod URL", () => {
+    expect(loadConfig({ apiKey: "k", imageProvider: "deepinfra" }).keepWarmSeconds).toBe(0);
+    expect(local().keepWarmSeconds).toBe(0); // http://gpu:9000, a server on your PC
+    expect(local({ imageBaseUrl: "https://abc123.api.runpod.ai" }).keepWarmSeconds).toBe(3);
     expect(local().panelConcurrency).toBeGreaterThanOrEqual(100);
   });
 });
