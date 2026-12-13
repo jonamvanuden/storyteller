@@ -12,7 +12,7 @@ import { drawSupervisedPanel, type QAReport } from "./directors/continuity-super
 import { editTimeline } from "./directors/film-editor.js";
 import { renderTimeline } from "./engine/render.js";
 import { renderWithRemotion } from "./engine/remotion.js";
-import { scoreFilm } from "./directors/music-director.js";
+import { actRequestSeconds, joinActs, planActs, scoreActs, scoreFilm } from "./directors/music-director.js";
 import { rewriteForRetention } from "./directors/script-doctor.js";
 import { getArtStyle } from "./styles.js";
 import { mediaDuration } from "./engine/ffmpeg.js";
@@ -46,6 +46,8 @@ export interface MusicInfo {
   file: string | null;
   prompt?: string;
   mood?: string;
+  /** Long films: the score in acts, crossfaded into `file`. */
+  acts?: { start: number; end: number; prompt: string; mood: string; file: string }[];
 }
 
 /** What each step does, printed when it starts. */
@@ -221,6 +223,7 @@ export class Production {
       if (s === "music") {
         await this.project.remove("audio/music.mp3");
         await this.project.remove("audio/music.wav");
+        await this.project.remove("audio/score");
       }
       if (s === "cast") await this.project.remove("characters");
       if (s === "world") await this.project.remove("locations");
@@ -448,6 +451,8 @@ export class Production {
       return { mode: "none", file: null };
     }
     const tl = await p.readJson<Timeline>("timeline.json");
+    const acts = planActs(tl.duration, tl.shots.map((s) => s.start));
+    if (acts.length > 1) return this.makeActs(tl, acts);
     const brief = await scoreFilm(this.di, await this.bible(), await this.style(), await p.readJson<Storyboard>("storyboard.json"), tl.duration, this.cfg.musicHint);
     this.log(`  score: ${brief.prompt}`);
     // a few seconds longer than the film so the end fade never hits the loop point
@@ -455,6 +460,25 @@ export class Production {
     const rel = `audio/music.${audio.subarray(0, 4).toString("ascii") === "RIFF" ? "wav" : "mp3"}`;
     await p.write(rel, audio);
     return { mode: "ai", file: rel, prompt: brief.prompt, mood: brief.mood };
+  }
+
+  /** Long films: one brief per act (same palette), one piece per act, crossfaded into one track. */
+  private async makeActs(tl: Timeline, acts: { start: number; end: number }[]): Promise<MusicInfo> {
+    const p = this.project;
+    this.log(`  long film (${fmtTime(tl.duration * 1000)}): scoring in ${acts.length} acts`);
+    const board = await p.readJson<Storyboard>("storyboard.json");
+    const briefs = await scoreActs(this.di, await this.bible(), await this.style(), board, tl, acts, this.cfg.musicHint);
+    const out: NonNullable<MusicInfo["acts"]> = [];
+    for (let i = 0; i < acts.length; i++) {
+      const b = briefs[i]!;
+      this.log(`  act ${i + 1}/${acts.length} (${Math.round(acts[i]!.start)}s–${Math.round(acts[i]!.end)}s): ${b.prompt}`);
+      const audio = await this.di.generateMusic(b.prompt, actRequestSeconds(acts, i), `score act ${i + 1}`);
+      const rel = `audio/score/act_${i + 1}.${audio.subarray(0, 4).toString("ascii") === "RIFF" ? "wav" : "mp3"}`;
+      await p.write(rel, audio);
+      out.push({ ...acts[i]!, prompt: b.prompt, mood: b.mood, file: rel });
+    }
+    await joinActs(out.map((a) => p.p(a.file)), p.p("audio/music.wav"));
+    return { mode: "ai", file: "audio/music.wav", prompt: out.map((a) => a.prompt).join(" | "), mood: out.map((a) => a.mood).join(" → "), acts: out };
   }
 
   /** Track for the render: settings/CLI file wins, else the music stage's output. */

@@ -108,7 +108,8 @@ export function fakeDeepInfra(opts: { rejectEditModel?: string; failEditOnce?: b
       }
       const role = sys.includes("music director") ? "music" : sys.includes("story analyst") ? "analyst" : sys.includes("art director") ? "art" : "storyboard";
       calls.chat.push(role);
-      const content = role === "analyst" ? BIBLE : role === "art" ? STYLE : role === "music" ? SCORE : BOARD;
+      const acts = Number(/NUMBER OF ACTS: (\d+)/.exec(String(body.messages[1].content))?.[1] ?? 0);
+      const content = role === "analyst" ? BIBLE : role === "art" ? STYLE : role === "music" ? (acts ? { acts: Array.from({ length: acts }, (_, i) => ({ ...SCORE, mood: `act ${i + 1}` })) } : SCORE) : BOARD;
       // first answer wrapped in a markdown fence to exercise extractJson
       return json({ choices: [{ message: { content: "```json\n" + JSON.stringify(content) + "\n```" } }] });
     }
