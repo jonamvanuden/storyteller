@@ -39,6 +39,24 @@ export function locationPrompt(style: Style, l: StoryBible["locations"][number])
 /** Every story panel is one image, never a comic page. */
 export const SINGLE_PANEL = "one single full-bleed illustration filling the whole frame, one continuous scene, no panel borders, no comic page layout, no gutters, no split screen, no inset panels";
 
+/**
+ * The first panel is the thumbnail and the first second of the film: it has to stop the scroll.
+ * Every attention trick goes into it, in the film's own art style.
+ */
+export function hookClause(style: Style) {
+  const accent = style.accentColor ? `, the ${style.accentColor} accent used ONLY on that focal point` : "";
+  return [
+    "SCROLL-STOPPING OPENING PANEL",
+    `one bold focal point that reads instantly even at phone-thumbnail size${accent}`,
+    "a face or eyes in intense close-up, or a figure frozen at the peak of action, emotion at its maximum (shock, fear, fury, awe)",
+    "something visibly wrong or mysterious that raises an urgent question: a half-hidden face, a shadow that should not be there, an object out of place",
+    "extreme contrast with deep blacks against bright highlights and a hard rim light",
+    "aggressive camera angle (dutch tilt, worm's-eye or overhead), strong diagonal composition",
+    "radiating focus lines and motion lines drawn behind the subject, pulling the eye to the centre",
+    "eyes looking straight at the viewer or locked on something off-frame",
+  ].join(", ");
+}
+
 export type PanelMode = "sheet" | "single-ref" | "style-ref" | "text";
 
 export function panelPrompt(
@@ -53,6 +71,7 @@ export function panelPrompt(
   const parts = [
     styleClause(style),
     `${SHOT_WORDS[shot.shotType]}`,
+    shot.loop === "hook" || shot.id === "shot_001" ? hookClause(style) : "",
     shot.visual,
     shot.mood ? `mood: ${shot.mood}` : "",
     shot.effects.includes("flashback") ? "soft hazy flashback, lighter screentones, faded edges" : "",

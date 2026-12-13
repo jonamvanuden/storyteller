@@ -95,7 +95,7 @@ describe("dynamize (editor pass)", () => {
   it("varies transitions and adds texture, memory and shock treatment", () => {
     const out = dynamize(flat, { bible, style, script: SCRIPT });
     expect(new Set(out.map((s) => s.transition)).size).toBeGreaterThanOrEqual(3);
-    expect(out[0]!.transition).toBe("fade");
+    expect(out[0]!.transition).toBe("cut"); // starts on the first image, no fade-in
     expect(out.every((s) => s.effects.includes("grain") && s.effects.includes("halftone"))).toBe(true);
     expect(out[3]!.effects).toContain("flashback"); // "years ago"
   });

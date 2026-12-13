@@ -164,7 +164,8 @@ export const ShotView: React.FC<{ l: ShotLayout; mono: boolean; accent?: string;
     position: "absolute", inset: 0, width: "100%", height: "100%", objectFit: "cover", transform, filter: imgFilter || undefined,
     imageRendering: art.id === "pixel" ? "pixelated" : undefined,
   };
-  const flashAt = shot.transition === "flash" || fx.has("flash") ? lead : null;
+  const first = l.from === 0;
+  const flashAt = !first && (shot.transition === "flash" || fx.has("flash")) ? lead : null;
 
   return (
     <AbsoluteFill style={{ overflow: "hidden", background: "#000", ...wrap }}>

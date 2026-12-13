@@ -168,16 +168,18 @@ export function zoompan(
   return `zoompan=z='${z}':x='${x}':y='${y}':d=${frames}:s=${W}x${H}:fps=${fps}`;
 }
 
-function effectFilters(shot: TimelineShot, fps: number): string[] {
+export function effectFilters(shot: TimelineShot, fps: number): string[] {
   const f: string[] = [];
   if (shot.effects.includes("flashback")) f.push("eq=contrast=0.82:brightness=0.06", "gblur=sigma=0.7", "vignette=PI/4");
   if (shot.effects.includes("vignette") && !shot.effects.includes("flashback")) f.push("vignette=PI/5");
   if (shot.effects.includes("grain")) f.push("noise=alls=9:allf=t");
-  if (shot.effects.includes("flash")) f.push("fade=t=in:st=0:d=0.3:color=white");
-  if (shot.transition === "flash" && !shot.effects.includes("flash")) f.push("fade=t=in:st=0:d=0.25:color=white");
+  const first = shot.start === 0;
+  if (!first && shot.effects.includes("flash")) f.push("fade=t=in:st=0:d=0.3:color=white");
+  if (!first && shot.transition === "flash" && !shot.effects.includes("flash")) f.push("fade=t=in:st=0:d=0.25:color=white");
   if (shot.transition === "fade") {
     const d = Math.min(0.4, shot.duration / 4);
-    f.push(`fade=t=in:st=0:d=${d}`, `fade=t=out:st=${Math.max(0, shot.duration - d).toFixed(3)}:d=${d}`);
+    if (!first) f.push(`fade=t=in:st=0:d=${d}`);
+    f.push(`fade=t=out:st=${Math.max(0, shot.duration - d).toFixed(3)}:d=${d}`);
   }
   void fps;
   return f;

@@ -127,7 +127,11 @@ export function dynamize(shots: Shot[], ctx: EditContext = {}): Shot[] {
     if (["closeup", "extremeCloseup"].includes(s.shotType) && !s.effects.includes("vignette")) s.effects.push("vignette");
 
     // 3. transitions: vary the "cut" default
-    if (i === 0) s.transition = s.loop === "hook" ? "flash" : "fade";
+    // the film opens hard on the first panel: no fade from black, no white flash
+    if (i === 0) {
+      s.transition = "cut";
+      s.effects = s.effects.filter((e) => e !== "flash");
+    }
     else if (s.transition === "cut") s.transition = pickTransition(s, i, mood, prev?.transition);
     if (i === shots.length - 1 && s.transition === "cut") s.transition = "fade";
 

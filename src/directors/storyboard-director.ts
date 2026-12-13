@@ -18,7 +18,11 @@ Hard rules:
 
 RETENTION — OPEN/CLOSE LOOPS (this is addictive short-form drama; the viewer must never feel safe to swipe away):
 - Every shot has a "loop" role and a "question" (the few-word question it raises or answers):
-  hook = shot 1. Raise a burning visual question within 2 seconds (a mysterious detail, a hidden face, something wrong).
+  hook = shot 1. It is the thumbnail and the first second: the viewer decides here whether to stay. Raise a burning
+         visual question within 2 seconds. Make it the most striking image of the film: a closeup or extremeCloseup
+         (never a calm establishing or wide shot), a face or eyes at peak emotion or a figure frozen mid-action, plus
+         something visibly wrong or hidden (a half-hidden face, a shadow, an object out of place). The film opens hard on
+         this panel: no fade, no title screen before it. Prefer opening on the most intense moment of the story itself.
   open = plant a question without answering it: WITHHOLD visually (face in shadow, from behind, cropped at the
          eyes, object half out of frame, someone in the background, a close-up the viewer cannot place yet).
   closeOpen = THE DEFAULT for the middle of the film: pay off an earlier question (REVEAL: pull out, turn around,

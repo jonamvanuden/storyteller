@@ -61,7 +61,7 @@ describe("loop treatment in the editor", () => {
     ];
     const out = dynamize(shots);
     expect(out[0]!.camera).toBe("crashZoom");
-    expect(out[0]!.transition).toBe("flash");
+    expect(out[0]!.transition).toBe("cut"); // the film opens hard on the hook: no flash, no fade
     expect(out[1]!.camera).toBe("slowPullOut");
     expect(out[2]!.transition).toBe("flash");
     expect(out[3]!.camera).toBe("slowPushIn");
