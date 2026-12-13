@@ -90,6 +90,8 @@ export function panelPrompt(
   loc: LocationAsset | undefined,
   mode: PanelMode | boolean,
   fix?: string,
+  /** References sent as separate images (image 1, image 2, ...) instead of one glued sheet. */
+  refs: { separate?: boolean; withLocation?: boolean } = {},
 ) {
   const m: PanelMode = mode === true ? "sheet" : mode === false ? "text" : mode;
   const parts = [
@@ -109,6 +111,12 @@ export function panelPrompt(
   if (m === "text") return `${body}. ${avoid}`;
   if (m === "style-ref")
     return `Use the reference image ONLY for its art style (line work, inking, screentones, colour treatment). Do not copy its content or composition. Draw this new scene in exactly that style: ${body}. ${avoid}`;
+  if (m === "sheet" && refs.separate) {
+    const names = chars.map((c, i) => `image ${i + 1} is ${c.name}`);
+    const locLine = refs.withLocation && loc ? `image ${chars.length + 1} is the ${loc.name} (use it for the setting and the light, not as a layout)` : "";
+    const intro = `Reference images: ${[...names, locLine].filter(Boolean).join("; ")}. Keep ${chars.length > 1 ? "each character's" : `${chars[0]?.name ?? "the character"}'s`} face, hair and outfit and the art style exactly as in ${chars.length > 1 ? "their image" : "image 1"}${chars.length > 1 ? ", and draw each character only once" : ""}`;
+    return `${intro}. Draw a completely NEW single full-frame picture in that art style: ${body}. ${avoid}`;
+  }
   const order = m === "single-ref" ? chars.slice(0, 1).map((c) => c.name) : [...chars.map((c) => c.name), ...(loc ? [`the ${loc.name}`] : [])];
   const intro =
     order.length === 1

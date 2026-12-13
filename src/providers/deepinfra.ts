@@ -378,7 +378,11 @@ export class DeepInfra {
   }
 
   /** Reference-guided generation: draws a new panel using `reference` for identity/style. */
-  async editImage(reference: Buffer, prompt: string, size: string, modelOverride?: string, label = "edit"): Promise<Buffer> {
+  /**
+   * Reference-guided generation. `reference` is one image, or (for your own RunPod / local Klein server) up to 4
+   * separate references in order, which the prompt calls "image 1", "image 2", ...
+   */
+  async editImage(reference: Buffer | Buffer[], prompt: string, size: string, modelOverride?: string, label = "edit"): Promise<Buffer> {
     await this.ensureImageServer();
     const model = modelOverride ?? this.cfg.editModel;
     const t = this.imageTarget;
@@ -396,7 +400,7 @@ export class DeepInfra {
   }
 
   private async editImageOnce(
-    reference: Buffer,
+    reference: Buffer | Buffer[],
     prompt: string,
     size: string,
     model: string,
@@ -408,7 +412,9 @@ export class DeepInfra {
     form.append("size", size);
     form.append("n", "1");
     form.append("response_format", "b64_json");
-    form.append("image", new Blob([new Uint8Array(reference)], { type: "image/png" }), "reference.png");
+    // several references are only sent to your own Klein server; DeepInfra gets the first (the main character)
+    const refs = Array.isArray(reference) ? (t.name === "DeepInfra" ? reference.slice(0, 1) : reference) : [reference];
+    refs.forEach((r, i) => form.append("image", new Blob([new Uint8Array(r)], { type: "image/png" }), `reference-${i + 1}.png`));
     const res = await this.request(t.editPath, { method: "POST", body: form }, t.attempts, t);
     return this.decodeImage(await res.json());
   }

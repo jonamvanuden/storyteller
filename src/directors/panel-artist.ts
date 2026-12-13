@@ -33,6 +33,18 @@ export function shotCast(shot: Shot, cast: Cast, world: World) {
   return { chars, loc };
 }
 
+/** Your own RunPod / local Klein server reads several reference images; DeepInfra gets one glued sheet. */
+export function separateReferences(cfg: StorytellerConfig) {
+  return cfg.imageProvider === "local";
+}
+
+/** Klein reads at most 4 references: up to 3 characters plus the location (4 characters if there is none). */
+export const MAX_REFERENCES = 4;
+export function separateRefs(chars: CharacterAsset[], loc: LocationAsset | undefined) {
+  const keep = chars.slice(0, loc ? MAX_REFERENCES - 1 : MAX_REFERENCES);
+  return { chars: keep, withLocation: Boolean(loc), files: [...keep.map((c) => c.master), ...(loc ? [loc.reference] : [])] };
+}
+
 /** An approved image that defines the film's look: a character master, else a location. */
 export function styleAnchor(cast: Cast, world: World, prefer?: CharacterAsset): string | null {
   return prefer?.master ?? cast.characters[0]?.master ?? world.locations[0]?.reference ?? null;
@@ -59,10 +71,25 @@ export async function drawPanelWith(ctx: PanelContext, shot: Shot, opts: DrawOpt
           : [styleAnchor(cast, world, chars[0])].filter((x): x is string => Boolean(x));
     if (refs.length) {
       try {
-        const sheetRel = `shots/.refs/${shot.id}-${mode}.png`;
-        await fs.mkdir(project.p("shots/.refs"), { recursive: true });
-        await composeReferenceSheet(refs.map((r) => project.p(r)), project.p(sheetRel));
-        const img = await di.editImage(await fs.readFile(project.p(sheetRel)), panelPrompt(style, shot, chars, loc, mode, opts.fix), cfg.imageSize, undefined, `${shot.id} ${mode}${chars.length ? ` (${chars.map((c) => c.name).join(", ")})` : ""}`);
+        const who = chars.length ? ` (${chars.map((c) => c.name).join(", ")})` : "";
+        let img: Buffer;
+        if (mode === "sheet" && separateReferences(cfg)) {
+          // Klein takes up to 4 references natively. Glued into one sheet, the side-by-side layout got copied
+          // into the panel (comic pages); sent apart, each is just "image N" in the prompt.
+          const sep = separateRefs(chars, loc);
+          img = await di.editImage(
+            await Promise.all(sep.files.map((r) => fs.readFile(project.p(r)))),
+            panelPrompt(style, shot, sep.chars, loc, mode, opts.fix, { separate: true, withLocation: sep.withLocation }),
+            cfg.imageSize,
+            undefined,
+            `${shot.id} refs×${sep.files.length}${who}`,
+          );
+        } else {
+          const sheetRel = `shots/.refs/${shot.id}-${mode}.png`;
+          await fs.mkdir(project.p("shots/.refs"), { recursive: true });
+          await composeReferenceSheet(refs.map((r) => project.p(r)), project.p(sheetRel));
+          img = await di.editImage(await fs.readFile(project.p(sheetRel)), panelPrompt(style, shot, chars, loc, mode, opts.fix), cfg.imageSize, undefined, `${shot.id} ${mode}${who}`);
+        }
         await project.write(rel, img);
         return { rel, mode };
       } catch (e) {
