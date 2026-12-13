@@ -259,7 +259,7 @@ function settingsForm(s = {}) {
       ${field("Renderer", `<select id="sEngine" onchange="engineChanged()">${opt("remotion", s.engine || "remotion", "Remotion: dynamic manga effects (recommended)")}${opt("ffmpeg", s.engine || "remotion", "ffmpeg: fast and simple")}</select>`,
         "Remotion adds speed lines, rain, glitches, flashes, slash transitions and animated text boxes. ffmpeg only does simple zooms and pans but renders faster.")}
       <div class="toggles">
-        ${toggle("sTitle", s.titleCard !== false, "Title stamp", "Shows the film's title big at the start.")}
+        ${toggle("sTitle", s.titleCard !== false, "Title + hook question", "The film's title and the hook question (e.g. WHO IS IT TALKING TO?) are readable from the very first frame, over the whole first shot. Turn off for loop videos.")}
         ${toggle("sCaptions", s.captions !== false, "Narration captions", "The narrator's words appear on screen in manga text boxes, word by word.")}
         ${toggle("sStepped", s.motion === "stepped", "Stepped motion", "Camera moves in small jumps like limited TV anime instead of gliding smoothly. ffmpeg only.", `id="steppedBox"`)}
       </div>

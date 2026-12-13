@@ -197,6 +197,12 @@ switches it per film; it starts ticked whenever a URL is set (set `STORYTELLER_I
 start unticked), and is greyed out until a URL is set. The CLI follows the same default.
 The URL and key only apply to films that use local/RunPod images, so DeepInfra films stay on DeepInfra.
 
+**The first shot** is the thumbnail and decides whether anyone stays. The storyboard director must build it around the
+story's premise (its central object or situation) and one burning question, and writes a 2–6 word `hookText` for it.
+The renderer shows the title and that hook question from frame 0 for the whole first shot (Title + hook question
+toggle), plus the first narration line whole instead of word by word. The art check judges shot 1 harder (premise clear?
+a real question? readable at thumbnail size?, else `weak_hook`) and gives it 3 extra redraws.
+
 **Keeping the GPU busy:** on RunPod, every drawing of a stage (all portraits and backgrounds together, then all
 panels) goes into one queue at once. The GPU draws the next image while earlier ones are in the art check, so it never
 sits idle waiting for a review. Only at the end of a stage, when everything left is waiting for a review that may still

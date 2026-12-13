@@ -9,7 +9,7 @@ import { buildWorld, castCharacters } from "./directors/casting-director.js";
 import { storyboard } from "./directors/storyboard-director.js";
 import { drawPanelWith, type PanelContext } from "./directors/panel-artist.js";
 import { drawSupervisedPanel, type QAReport } from "./directors/continuity-supervisor.js";
-import { editTimeline } from "./directors/film-editor.js";
+import { editTimeline, hookLine } from "./directors/film-editor.js";
 import { renderTimeline } from "./engine/render.js";
 import { renderWithRemotion } from "./engine/remotion.js";
 import { MusicLibrary, pickTrack } from "./music-library.js";
@@ -411,6 +411,8 @@ export class Production {
           this.log(`  ${s.id.replace("shot_", "#")} ${icon[s.loop] ?? "·"} ${s.loop.padEnd(11)} ${s.shotType} · ${s.camera}${s.characters.length ? ` · 👤 ${s.characters.join(", ")}` : ""}`);
           this.log(`       ${s.narration ? `"${clip(s.narration, 70)}"` : "(silent)"}${s.question ? `  ? ${clip(s.question, 50)}` : ""}`);
         }
+        const hook = hookLine(board.shots[0]);
+        this.log(hook ? `  🪝 hook text on the first image: "${hook}"` : "  ⚠ no hook text for the first image");
         break;
       }
       case "panels": {

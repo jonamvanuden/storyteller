@@ -16,11 +16,25 @@ export const ISSUE_CODES = [
   "text_artifacts",
   "wrong_content",
   "anatomy",
+  "weak_hook",
 ] as const;
 export type IssueCode = (typeof ISSUE_CODES)[number];
 
 /** Problems that always fail a panel, whatever the score. */
-const HARD: IssueCode[] = ["style_mismatch", "photorealistic", "multi_panel", "duplicate_character", "wrong_character"];
+const HARD: IssueCode[] = ["style_mismatch", "photorealistic", "multi_panel", "duplicate_character", "wrong_character", "weak_hook"];
+
+/** The first shot is the thumbnail and decides whether anyone stays: it gets this many extra redraws. */
+export const HOOK_EXTRA_RETRIES = 3;
+
+/** Extra checks for shot 1, the hook. */
+const HOOK_RULES = `
+THIS IS SHOT 1, THE HOOK: the thumbnail and the first second of the film, the most important image. ALSO check, strictly:
+6. PREMISE: a stranger seeing only this image understands what the story is about (its central object or situation is
+   clear and unmistakable). A generic scared face or a vague scene → "weak_hook".
+7. QUESTION: the image itself poses one clear, burning question (something wrong, hidden or impossible) → else "weak_hook".
+8. THUMBNAIL: one bold focal point that still reads at phone-thumbnail size; not cluttered → else "weak_hook".
+9. The top fifth should be calm and dark enough for a title over it; busy detail there is a minor issue (lower the score).
+For the hook, score 7 means "a viewer would stop scrolling"; below that it fails.`;
 
 export const ReviewSchema = z.object({
   score: z.coerce.number().min(0).max(10),
@@ -76,18 +90,26 @@ export async function reviewPanel(ctx: PanelContext, shot: Shot, file: string): 
   if (!refs.length && anchor) refs.push({ label: "REFERENCE — approved art style of this film (content is irrelevant, judge only the style):", file: anchor });
   if (loc && refs.length < 4) refs.push({ label: `REFERENCE — location "${loc.name}":`, file: loc.reference });
 
+  const hook = isHookShot(shot);
   const parts: Parameters<typeof di.visionJSON>[1] = [
     `SHOT ${shot.id} (${shot.shotType}). Description: ${shot.visual}`,
+    ...(hook ? [`The question this opening image must raise: ${shot.question || "-"}. On-screen hook text (added later, NOT in the image): ${shot.hookText || "-"}`] : []),
     `Film style: ${style.name}; ${colorClause(style)}; ${style.lineWork}; ${style.shading}. REQUIRED ART STYLE: ${getArtStyle(style.artStyle).qaRule}`,
     `Characters that should appear: ${chars.map((c) => c.prompt).join(" | ") || "none named"}`,
   ];
   for (const r of refs) parts.push({ label: r.label, image: await thumbnailJpeg(project.p(r.file), 512) });
   parts.push({ label: "CANDIDATE panel to judge:", image: await thumbnailJpeg(file, 768) });
+  if (hook) parts.push({ label: "The SAME candidate at phone-thumbnail size (does it still read?):", image: await thumbnailJpeg(file, 180) });
 
-  const raw = await di.visionJSON(SYSTEM, parts, ReviewSchema, { model: cfg.qaModel, label: `art check ${shot.id}` });
+  const raw = await di.visionJSON(hook ? SYSTEM + HOOK_RULES : SYSTEM, parts, ReviewSchema, { model: cfg.qaModel, label: `art check ${shot.id}` });
   const issues = raw.issues.map((i) => i.trim().toLowerCase().replace(/[\s-]+/g, "_"));
   const hard = issues.filter((i): i is IssueCode => (HARD as string[]).includes(i));
   return { ...raw, issues, hard, pass: raw.score >= cfg.qaThreshold && hard.length === 0 };
+}
+
+/** Shot 1 / the hook: the thumbnail and the first second, checked harder and redrawn more. */
+export function isHookShot(shot: Shot) {
+  return shot.loop === "hook" || shot.id === "shot_001";
 }
 
 /** After the same problem this many times in a row, more redraws will not fix it (the prompt itself causes it). */
@@ -122,7 +144,8 @@ export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot): Promis
   let mode: PanelMode | undefined;
   let fix: string | undefined;
 
-  for (let n = 0; n <= cfg.qaRetries; n++) {
+  const retries = isHookShot(shot) ? cfg.qaRetries + HOOK_EXTRA_RETRIES : cfg.qaRetries;
+  for (let n = 0; n <= retries; n++) {
     const out = `shots/.qa/${shot.id}-a${n + 1}.png`;
     const drawn = await drawPanelWith(ctx, shot, { mode, fix, out });
     const a: Attempt = { attempt: n + 1, mode: drawn.mode, file: out, fix, review: null };
@@ -141,7 +164,7 @@ export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot): Promis
       else log(`  ✓ ${shot.id}: art check passed (${r.score}/10)${r.issues.length ? ` · minor: ${r.issues.join(", ")}` : ""}`);
       break;
     }
-    if (n === cfg.qaRetries) {
+    if (n === retries) {
       log(`  ⚠ ${shot.id}: still off after ${n + 1} attempts (${r.issues.join(", ") || `score ${r.score}`}); keeping the best one`);
       break;
     }

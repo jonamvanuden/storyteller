@@ -18,11 +18,15 @@ Hard rules:
 
 RETENTION — OPEN/CLOSE LOOPS (this is addictive short-form drama; the viewer must never feel safe to swipe away):
 - Every shot has a "loop" role and a "question" (the few-word question it raises or answers):
-  hook = shot 1. It is the thumbnail and the first second: the viewer decides here whether to stay. Raise a burning
-         visual question within 2 seconds. Make it the most striking image of the film: a closeup or extremeCloseup
-         (never a calm establishing or wide shot), a face or eyes at peak emotion or a figure frozen mid-action, plus
-         something visibly wrong or hidden (a half-hidden face, a shadow, an object out of place). The film opens hard on
-         this panel: no fade, no title screen before it. Prefer opening on the most intense moment of the story itself.
+  hook = shot 1, THE MOST IMPORTANT SHOT. It is the thumbnail and the first second: the viewer decides here whether to
+         stay. In ONE image it must (a) show the story's PREMISE, what this story is about, and (b) pose ONE burning
+         question. Build it around the story's central object or situation, not just a scared face: e.g. a baby monitor
+         glowing "3:07" in an empty room, a phone showing a voicemail "From: Me". A clear focal point that reads at
+         phone-thumbnail size, close framing (closeup / extremeCloseup / insert; never a calm wide shot), plus something
+         visibly wrong or hidden. Keep the TOP of the frame calm and dark: the title goes there. The film opens hard on
+         this panel: no fade, no title screen before it.
+         Shot 1 also gets "hookText": the question as big on-screen text, 2-6 words, e.g. "WHO IS IT TALKING TO?". It
+         must make sense before a single word is heard; never a spoiler, never the title.
   open = plant a question without answering it: WITHHOLD visually (face in shadow, from behind, cropped at the
          eyes, object half out of frame, someone in the background, a close-up the viewer cannot place yet).
   closeOpen = THE DEFAULT for the middle of the film: pay off an earlier question (REVEAL: pull out, turn around,
@@ -56,7 +60,7 @@ RETENTION — OPEN/CLOSE LOOPS (this is addictive short-form drama; the viewer m
 JSON shape:
 {"shots":[{"id":"shot_001","narration":string,"visual":string,"characters":string[],"location"?:string,
   "shotType":string,"camera":string,"mood":string,"effects":string[],"transition":string,"minDuration":number,
-  "loop":string,"question":string}]}`;
+  "loop":string,"question":string,"hookText"?:string}]}   (hookText only on shot 1)`;
 
 export interface StoryboardOptions {
   targetSeconds?: number | null;

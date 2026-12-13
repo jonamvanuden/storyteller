@@ -128,6 +128,8 @@ export const ShotSchema = z.object({
   loop: z.enum(LOOP_ROLES).catch("beat").default("beat"),
   /** The question this shot raises or answers, in a few words. */
   question: z.string().catch("").default(""),
+  /** Shot 1 only: the hook question shown as big on-screen text from frame 0 (2-6 words). */
+  hookText: z.string().catch("").default(""),
 });
 export type Shot = z.infer<typeof ShotSchema>;
 
@@ -187,6 +189,8 @@ export interface Timeline {
   shots: TimelineShot[];
   music: string | null;
   title?: string;
+  /** The hook question shown big over the first shot, from frame 0. */
+  hook?: string;
   /** Art style id: drives caption look, texture and motion in the renderer. */
   artStyle?: string;
   /** Visual mode for the renderer's overlays. */

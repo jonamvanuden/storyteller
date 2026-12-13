@@ -54,7 +54,7 @@ export const STYLE = {
 
 export const BOARD = {
   shots: [
-    { id: "x", narration: "In 2035, humanity no longer needed to work.", visual: "aerial city", characters: [], location: "industrial_city", shotType: "establishing", camera: "slowPushIn", mood: "eerie calm", effects: ["grain"], transition: "fade", minDuration: 2 },
+    { id: "x", narration: "In 2035, humanity no longer needed to work.", visual: "aerial city", characters: [], location: "industrial_city", shotType: "establishing", camera: "slowPushIn", mood: "eerie calm", effects: ["grain"], transition: "fade", minDuration: 2, hookText: "Who still works here?" },
     { id: "x", narration: "At least, that was the promise.", visual: "propaganda billboard", characters: [], shotType: "insert", camera: "panRight", mood: "unsettling", effects: [], transition: "cut", minDuration: 1.5 },
     { id: "x", narration: "Daniel stood outside the factory", visual: "Daniel from behind, wind", characters: ["daniel", "ghost"], location: "automated_factory", shotType: "wide", camera: "panUp", mood: "lonely", effects: ["vignette"], transition: "cut", minDuration: 2 },
     { id: "x", narration: "where his father had worked for thirty years.", visual: "father at the line, years ago", characters: ["father"], location: "automated_factory", shotType: "medium", camera: "slowPullOut", mood: "nostalgic", effects: ["flashback"], transition: "fade", minDuration: 2 },

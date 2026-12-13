@@ -54,10 +54,19 @@ export function editTimeline(
     shots,
     music: null,
     title: ctx.bible?.title,
+    hook: hookLine(board.shots[0]),
     artStyle: getArtStyle(ctx.style?.artStyle).id,
     colorMode: ctx.style?.colorMode,
     accentColor: ctx.style?.accentColor,
   };
+}
+
+/** The first shot's on-screen question: the director's hookText, else its loop question; at most 8 words. */
+export function hookLine(first: Shot | undefined): string | undefined {
+  const raw = (first?.hookText || first?.question || "").replace(/\s+/g, " ").trim();
+  if (!raw) return undefined;
+  const words = raw.split(" ");
+  return (words.length > 8 ? words.slice(0, 8).join(" ") + "…" : raw).toUpperCase();
 }
 
 const MOVES_BY_TYPE: Record<string, CameraPreset[]> = {

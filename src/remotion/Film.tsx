@@ -60,9 +60,10 @@ export const Film: React.FC<FilmProps> = ({ timeline, captions, music, musicVolu
             </Sequence>
           ) : null,
         )}
-      {titleCard && timeline.title && (
-        <Sequence from={0} durationInFrames={Math.min(total, Math.round(fps * 2.8))} name="title">
-          <TitleCard title={timeline.title} accent={accent} variant={art.caption} />
+      {titleCard && (timeline.title || timeline.hook) && (
+        // title + hook question: fully readable from frame 0 (the preview frame) for the whole first shot
+        <Sequence from={0} durationInFrames={Math.min(total, Math.max(Math.round(fps * 2.8), shots[0]?.frames ?? 0))} name="title">
+          <TitleCard title={timeline.title} hook={timeline.hook} accent={accent} variant={art.caption} />
         </Sequence>
       )}
     </AbsoluteFill>
@@ -97,8 +98,10 @@ const Caption: React.FC<{ l: ShotLayout; accent?: string; variant: CaptionStyle 
   const { fps, width: w, height: h } = useVideoConfig();
   const words = l.shot.caption.split(/\s+/).filter(Boolean);
   const speak = Math.max(1, l.speechFrames || l.frames * 0.8);
-  const shown = Math.ceil(words.length * Math.min(1, (f + 2) / (speak * 0.92)));
-  const pop = spring({ frame: f, fps, config: { damping: 13, stiffness: 210, mass: 0.6 } });
+  // the first shot is the thumbnail: its whole line is readable from frame 0, not word by word
+  const first = l.from === 0;
+  const shown = first ? words.length : Math.ceil(words.length * Math.min(1, (f + 2) / (speak * 0.92)));
+  const pop = first ? 1 : spring({ frame: f, fps, config: { damping: 13, stiffness: 210, mass: 0.6 } });
   const out = interpolate(f, [l.frames - 6, l.frames], [1, 0], clamp);
   const vertical = h > w;
   const size = Math.round(Math.min(w, h) * (vertical ? 0.046 : 0.04));
@@ -130,19 +133,20 @@ const Caption: React.FC<{ l: ShotLayout; accent?: string; variant: CaptionStyle 
   );
 };
 
-const TitleCard: React.FC<{ title: string; accent?: string; variant: CaptionStyle }> = ({ title, accent, variant }) => {
+const TitleCard: React.FC<{ title?: string; hook?: string; accent?: string; variant: CaptionStyle }> = ({ title, hook, accent, variant }) => {
   const f = useCurrentFrame();
   const { fps, width: w, height: h, durationInFrames } = useVideoConfig();
-  const slam = spring({ frame: f - 4, fps, config: { damping: 10, stiffness: 240 } });
-  const out = interpolate(f, [durationInFrames - 10, durationInFrames], [1, 0], clamp);
+  // fully there at frame 0 (it is the thumbnail); only a small punch-in settles over the first frames
+  const settle = spring({ frame: f, fps, config: { damping: 12, stiffness: 260 } });
+  const out = interpolate(f, [durationInFrames - 8, durationInFrames], [1, 0], clamp);
   const size = Math.round(Math.min(w, h) * 0.085);
+  const hookSize = Math.round(Math.min(w, h) * 0.062);
   return (
-    <AbsoluteFill style={{ justifyContent: "flex-start", alignItems: "center", opacity: out }}>
-      <div
+    <AbsoluteFill style={{ justifyContent: "flex-start", alignItems: "center", opacity: out, gap: size * 0.35 }}>
+      {title && <div
         style={{
-          marginTop: h * (h > w ? 0.12 : 0.1),
-          transform: `scale(${1.6 - 0.6 * slam}) rotate(-3deg)`,
-          opacity: Math.min(1, slam * 2),
+          marginTop: h * (h > w ? 0.06 : 0.05),
+          transform: `scale(${1.08 - 0.08 * settle}) rotate(-3deg)`,
           background: variant === "comic" ? "#e2322b" : variant === "storybook" ? "rgba(255,250,238,0.95)" : variant === "anime" ? "rgba(10,12,24,0.8)" : variant === "clean" ? "#fff" : "#0b0b0b",
           color: variant === "storybook" ? "#3b2a1a" : variant === "clean" ? "#111" : variant === "comic" ? "#ffe14d" : "#fbfaf6",
           border: variant === "clean" ? `${size / 12}px solid #111` : undefined,
@@ -161,7 +165,28 @@ const TitleCard: React.FC<{ title: string; accent?: string; variant: CaptionStyl
         }}
       >
         {title}
-      </div>
+      </div>}
+      {hook && (
+        <div
+          style={{
+            marginTop: title ? 0 : h * (h > w ? 0.06 : 0.05),
+            maxWidth: w * 0.88,
+            padding: `${hookSize * 0.25}px ${hookSize * 0.5}px`,
+            background: accent ?? "#e2322b",
+            color: "#fff",
+            fontFamily: '"Arial Black", Impact, "Segoe UI", sans-serif',
+            fontWeight: 900,
+            fontSize: hookSize,
+            lineHeight: 1.08,
+            textAlign: "center",
+            textTransform: "uppercase",
+            textShadow: "0 2px 0 rgba(0,0,0,.45)",
+            transform: `scale(${1.08 - 0.08 * settle}) rotate(2deg)`,
+          }}
+        >
+          {hook}
+        </div>
+      )}
     </AbsoluteFill>
   );
 };
