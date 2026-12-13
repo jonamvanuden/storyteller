@@ -191,7 +191,7 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     imageFallbackMinutes: Number(e("STORYTELLER_IMAGE_FALLBACK_MINUTES") ?? 0),
     fallbackImageModel: e("STORYTELLER_FALLBACK_IMAGE_MODEL") ?? "black-forest-labs/FLUX-2-klein-4b",
     imageWaitPollMs: Number(e("STORYTELLER_IMAGE_WAIT_POLL_MS") ?? 5000),
-    imageTimeoutMs: Number(e("STORYTELLER_IMAGE_TIMEOUT_S") ?? 300) * 1000,
+    imageTimeoutMs: Number(e("STORYTELLER_IMAGE_TIMEOUT_S") ?? 120) * 1000,
     ttsModel: e("STORYTELLER_TTS_MODEL") ?? "hexgrad/Kokoro-82M",
     voice: e("STORYTELLER_VOICE") ?? "auto",
     speechSpeed: Number(e("STORYTELLER_SPEECH_SPEED") ?? 1),

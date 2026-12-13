@@ -66,6 +66,8 @@ export class DeepInfra {
   onFallback: (minutes: number) => void = () => {};
   /** Called while image calls wait for the image server, and with null once it is ready. */
   onWait: (w: ImageWait | null) => void = () => {};
+  /** Called when an image request stalled or dropped and is about to be retried. */
+  onImageRetry: (info: { label: string; attempt: number; reason: string }) => void = () => {};
   private imageReadyAt = 0;
   private runpod: RunPodStatus | null | undefined;
 
@@ -104,7 +106,12 @@ export class DeepInfra {
   /** Limits concurrent image/edit calls (a local GPU draws one at a time). */
   private imageSlots: Semaphore;
 
-  private async request(path: string, init: RequestInit, attempts = 4, target: { base: string; key: string; name: string; timeoutMs?: number } = { base: this.cfg.baseUrl, key: this.cfg.apiKey, name: "DeepInfra" }): Promise<Response> {
+  private async request(
+    path: string,
+    init: RequestInit,
+    attempts = 4,
+    target: { base: string; key: string; name: string; timeoutMs?: number; beforeRetry?: (attempt: number, err: unknown) => Promise<void> } = { base: this.cfg.baseUrl, key: this.cfg.apiKey, name: "DeepInfra" },
+  ): Promise<Response> {
     let lastErr: unknown;
     for (let i = 0; i < attempts; i++) {
       this.checkStopped();
@@ -127,7 +134,11 @@ export class DeepInfra {
         if (e instanceof StoppedError) throw e;
         if (e instanceof DeepInfraError && e.status < 500 && e.status !== 429) throw e;
         lastErr = e;
-        if (i < attempts - 1) await sleep(1000 * 2 ** i);
+        if (i < attempts - 1) {
+          await sleep(1000 * 2 ** i);
+          // e.g. RunPod: the request stalled or the connection dropped; check the worker is still up first
+          if (target.beforeRetry) await target.beforeRetry(i + 1, e);
+        }
       }
     }
     throw lastErr;
@@ -243,10 +254,12 @@ export class DeepInfra {
       name: local ? "Local image server" : "DeepInfra",
       genPath: local ? "/v1/images/generations" : "/v1/openai/images/generations",
       editPath: "/v1/images/edits",
-      // Local generation can be slow and the GPU is busy, so fewer blind retries.
-      attempts: local ? 2 : 4,
-      // a hung image server fails (and retries) instead of blocking the film forever
+      // A warm worker answers in 1–3 s, so a request that hangs has stalled on the way (seen on RunPod: the
+      // upload stops mid-body and the worker logs ClientDisconnect). Cut it off early and retry.
+      attempts: local ? 3 : 4,
       timeoutMs: local ? this.cfg.imageTimeoutMs : undefined,
+      // before each retry: make sure a worker is up again (it may have scaled down or been replaced)
+      beforeRetry: local ? (attempt: number, err: unknown) => this.beforeImageRetry(attempt, err) : undefined,
     };
   }
 
@@ -261,6 +274,19 @@ export class DeepInfra {
     if (Date.now() - this.imageReadyAt < READY_TTL_MS) return;
     this.imageReadyWait ??= this.waitForImageServer().finally(() => (this.imageReadyWait = null));
     return this.imageReadyWait;
+  }
+
+  private async beforeImageRetry(attempt: number, err: unknown) {
+    const e = err as Error;
+    const reason =
+      e?.name === "TimeoutError" || e?.name === "AbortError"
+        ? `no answer after ${Math.round(this.cfg.imageTimeoutMs / 1000)} s`
+        : e instanceof DeepInfraError
+          ? `HTTP ${e.status}`
+          : (e?.message || String(err)).slice(0, 80);
+    this.onImageRetry({ label: "image", attempt, reason });
+    this.imageReadyAt = 0; // re-check /ping instead of trusting the last answer
+    await this.ensureImageServer();
   }
 
   /** For the rest of this run, draw on DeepInfra (the film's own setting is not changed). */
@@ -372,7 +398,7 @@ export class DeepInfra {
     prompt: string,
     size: string,
     model: string,
-    t: { base: string; key: string; name: string; editPath: string; attempts: number },
+    t: { base: string; key: string; name: string; editPath: string; attempts: number; timeoutMs?: number; beforeRetry?: (attempt: number, err: unknown) => Promise<void> },
   ): Promise<Buffer> {
     const form = new FormData();
     form.append("model", model);

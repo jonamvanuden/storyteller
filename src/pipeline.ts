@@ -173,6 +173,8 @@ export class Production {
       this._di = new DeepInfra(this.cfg, this.fetchImpl);
       this._di.onEvent = (e) => this.onCall(e);
       this._di.onWait = (w) => this.onImageWait(w);
+      this._di.onImageRetry = ({ attempt, reason }) =>
+        this.log(`  ↻ image server: request stalled (${reason}), checking the worker and retrying (${attempt + 1}/3)`);
       this._di.onFallback = (min) => {
         this.fellBack = true;
         this.log(`  ↪ no RunPod GPU after ${min} min: this run finishes its images on DeepInfra (${shortModel(this.cfg.imageModel)}); the film stays set to RunPod`);

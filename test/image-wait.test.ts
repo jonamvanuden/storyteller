@@ -92,6 +92,33 @@ describe("waiting for the RunPod image server", () => {
     expect(await di.generateImage("p", "768x1344")).toEqual(PNG);
     expect(calls).toBe(2);
   });
+
+  it("a stalled edit upload (RunPod ClientDisconnect) is cut off, the worker re-checked, and retried", async () => {
+    let edits = 0, pings = 0;
+    const fetchImpl = (async (url: string, init: RequestInit = {}) => {
+      if (url.startsWith("https://api.runpod.io/")) return new Response("{}", { status: 404 });
+      if (url.endsWith("/ping")) {
+        pings++;
+        return new Response("{}", { status: 200 });
+      }
+      edits++;
+      // 1st: the upload stalls until we give up · 2nd: the connection drops · 3rd: works
+      if (edits === 1) return new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(Object.assign(new Error("aborted"), { name: "TimeoutError" }))));
+      if (edits === 2) throw new TypeError("fetch failed");
+      return ok({ data: [{ b64_json: PNG.toString("base64") }] });
+    }) as unknown as typeof fetch;
+    const di = new DeepInfra(local({ imageTimeoutMs: 50, editFallbackModel: "" }), fetchImpl);
+    const retries: string[] = [];
+    di.onImageRetry = (r) => retries.push(`${r.attempt}:${r.reason}`);
+    expect(await di.editImage(PNG, "p", "768x1344")).toEqual(PNG);
+    expect(edits).toBe(3);
+    expect(retries).toEqual(["1:no answer after 0 s", "2:fetch failed"]);
+    expect(pings).toBe(3); // once before drawing, then again before each retry
+  }, 15_000);
+
+  it("a warm worker gets 2 minutes per image by default, not 5", () => {
+    expect(loadConfig({ apiKey: "k" }).imageTimeoutMs).toBe(120_000);
+  });
 });
 
 describe("the film log and the studio status", () => {

@@ -203,7 +203,8 @@ It waits up to `STORYTELLER_IMAGE_WAIT_MINUTES` (60), then stops with a clear er
 fall back: with *If no RunPod GPU comes free after N min* (studio) / `STORYTELLER_IMAGE_FALLBACK_MINUTES`, a run that finds
 no GPU worker in time finishes its images on DeepInfra (`STORYTELLER_FALLBACK_IMAGE_MODEL`, default FLUX.2 Klein 4B);
 the film itself stays set to RunPod. A single
-image request that hangs is cut off after `STORYTELLER_IMAGE_TIMEOUT_S` (300) and retried. Servers without `/ping` are used directly.
+image request that hangs is cut off after `STORYTELLER_IMAGE_TIMEOUT_S` (120; a warm worker answers in 1–3 s), the
+server is checked again via `/ping`, and the request is retried (3 tries in all). Servers without `/ping` are used directly.
 
 If a reference-guided edit fails (e.g. the model doesn't support `images/edits`), that panel falls back to
 text-to-image with the character's written description, and a warning is logged.
