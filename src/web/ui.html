@@ -115,6 +115,19 @@
   input[type=range] { width: 100%; accent-color: var(--red); }
   .btn.big { padding: 12px 22px; font-size: 15px; }
   .hidden { display: none !important; }
+  .statuscard { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 0 0 14px; padding: 12px 16px; background: var(--ink2); border: 1px solid var(--line); border-left: 3px solid var(--dim); max-width: 1100px; }
+  .statuscard.run { border-left-color: var(--red); }
+  .statuscard.bad { border-left-color: var(--red2); background: rgba(226,50,43,.07); }
+  .statuscard.ok { border-left-color: var(--ok); }
+  .statuscard .sc-main { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .statuscard .sc-hint { color: var(--dim); margin-top: 4px; font-size: 13px; max-width: 820px; }
+  .statuscard .sc-saved { margin-top: 6px; font-size: 12.5px; color: var(--paper); }
+  .statuscard .sc-raw { margin-top: 8px; font-size: 12px; color: var(--dim); }
+  .statuscard .sc-raw code { display: block; white-space: pre-wrap; margin-top: 4px; font: 11.5px var(--mono); }
+  .controls .sub { font-weight: 400; opacity: .85; font-size: 12px; }
+  .controls .redo { display: inline-flex; gap: 6px; }
+  .controls select { width: auto; }
+  .stage .cnt { font-family: var(--mono); opacity: .9; }
   .waitbadge { margin-left: 12px; padding: 3px 10px; border: 1px solid #c9a227; color: #f0d36b; background: rgba(201,162,39,.08); font-size: 12.5px; }
   .waitbadge b { font-family: var(--mono); }
 </style>
@@ -137,7 +150,9 @@
 const STAGES = ["analyze","style","storyboard","cast","world","panels","narrate","timeline","music","render"];
 const LOOP_ICON = { hook: "🪝 HOOK", open: "❓ OPEN", closeOpen: "↻ CLOSE + OPEN", close: "✔ CLOSE", cliffhanger: "⏸ CLIFFHANGER", beat: "" };
 const VOICES = [["auto","Auto (from story)"],["am_michael","Michael — US male"],["am_adam","Adam — US male"],["bm_george","George — UK male"],["af_heart","Heart — US female"],["af_bella","Bella — US female"],["bf_emma","Emma — UK female"]];
-let state = { current: null, info: null, tab: "storyboard", es: null, logs: [], poll: null, presets: {}, artStyles: [], runpod: { configured: false, default: false }, library: { count: 0, dir: "", default: false } };
+const LABEL = { analyze: "read script", style: "art style", storyboard: "storyboard", cast: "draw cast", world: "draw world", panels: "panels", narrate: "voice", timeline: "edit", music: "music", render: "video" };
+const DOING = { analyze: "Reading the script", style: "Choosing the art style", storyboard: "Storyboarding", cast: "Drawing the cast", world: "Drawing the backgrounds", panels: "Drawing the panels", narrate: "Recording the narrator", timeline: "Editing", music: "Scoring", render: "Rendering the video" };
+let state = { depends: {}, current: null, info: null, tab: "storyboard", es: null, logs: [], poll: null, presets: {}, artStyles: [], runpod: { configured: false, default: false }, library: { count: 0, dir: "", default: false } };
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -165,6 +180,7 @@ async function health() {
   try {
     const h = await api("/api/health");
     state.presets = h.quality || {};
+    state.depends = h.depends || {};
     state.artStyles = h.artStyles || [];
     state.runpod = h.runpod || { configured: false, default: false };
     state.library = h.library || { count: 0, dir: "", default: false };
@@ -409,9 +425,89 @@ function clock(ms) {
 }
 setInterval(() => document.querySelectorAll("[data-since]").forEach((el) => (el.textContent = clock(Date.now() - Number(el.dataset.since)))), 1000);
 
+/** Where the film is, in one card: running / stopped with a problem / stopped by you / paused / finished. */
+function statusCard(info, now) {
+  const j = info.job, stage = info.stages.find((s) => s.stage === now);
+  const count = stage?.count ? ` · ${stage.count.done}/${stage.count.total}` : "";
+  if (j.running) {
+    return `<div class="statuscard run"><div class="sc-main"><span class="pulse">●</span> <b>${esc(DOING[now] || j.task)}${count}</b>
+      ${j.startedAt ? `<span class="muted">· running <b data-since="${j.startedAt}">${clock(Date.now() - j.startedAt)}</b></span>` : ""}${waitBadge(j.wait)}</div>
+      <button class="btn small" ${j.stopping ? "disabled" : ""} onclick="stopRun()">${j.stopping ? "Stopping…" : "■ Stop"}</button></div>`;
+  }
+  const saved = savedSummary(info);
+  const p = j.problem;
+  if (j.outcome === "failed" && p) {
+    const btn = { continue: `<button class="btn" onclick="run()">Continue ▶</button>`, "keep-waiting": `<button class="btn primary" onclick="run()">Keep waiting for a GPU ▶</button>`, "use-deepinfra": `<button class="btn" onclick="useDeepInfra()">Finish this film on DeepInfra ▶</button>` };
+    return `<div class="statuscard bad"><div><b>✗ ${esc(p.title)}</b>${j.stage ? ` <span class="muted">during ${esc(LABEL[j.stage] || j.stage)}</span>` : ""}
+      <div class="sc-hint">${esc(p.hint)}</div>${saved ? `<div class="sc-saved">Saved: ${saved}</div>` : ""}
+      <div class="row" style="margin-top:10px">${p.actions.map((a) => btn[a] || "").join("")}</div>
+      <details class="sc-raw"><summary>error details</summary><code>${esc(j.error)}</code></details></div></div>`;
+  }
+  if (j.outcome === "stopped") {
+    return `<div class="statuscard"><div><b>■ Stopped by you</b><div class="sc-hint">Everything finished is saved. Continue picks up where it stopped.</div>${saved ? `<div class="sc-saved">Saved: ${saved}</div>` : ""}</div></div>`;
+  }
+  if (info.stages.every((s) => s.done)) {
+    const tl = info.timeline;
+    return `<div class="statuscard ok"><b>🎬 Film ready</b>${tl ? ` <span class="muted">· ${tl.duration.toFixed(1)}s · ${tl.shots.length} shots · images on ${info.imageProvider === "local" ? "RunPod" : "DeepInfra"}</span>` : ""}</div>`;
+  }
+  if (info.stages.some((s) => s.done)) {
+    const next = info.stages.find((s) => !s.done);
+    return `<div class="statuscard"><b>⏸ Paused before ${esc(LABEL[next.stage])}</b><div class="sc-hint">Everything up to here is saved. Continue makes the rest.</div>${saved ? `<div class="sc-saved">Saved: ${saved}</div>` : ""}</div>`;
+  }
+  return `<div class="statuscard"><b>Ready to direct</b> <span class="muted">· nothing made yet</span></div>`;
+}
+function savedSummary(info) {
+  const parts = info.stages.filter((s) => s.done || (s.count && s.count.done)).map((s) => `${LABEL[s.stage]}${s.count && !s.done ? ` ${s.count.done}/${s.count.total}` : ""}`);
+  return parts.length ? esc(parts.join(" · ")) : "";
+}
+
+/** Continue · Redo from… (with what it keeps and redoes) · Rebuild video only · Delete */
+function controls(info) {
+  const running = info.job.running, all = info.stages.every((s) => s.done), any = info.stages.some((s) => s.done);
+  const next = info.stages.find((s) => !s.done);
+  const nextTxt = next ? ` <span class="sub">from ${LABEL[next.stage]}${next.count ? ` (${next.count.done}/${next.count.total})` : ""}</span>` : "";
+  const doneStages = info.stages.filter((s) => s.done).map((s) => s.stage);
+  return `<div class="row controls">
+      <button class="btn primary" ${running || all ? "disabled" : ""} onclick="run()">${all ? "✓ Complete" : any ? `Continue ▶${nextTxt}` : "Direct ▶"}</button>
+      <span class="redo"><select id="fromStage" ${running || !any ? "disabled" : ""} onchange="redoPreview()">${doneStages.map((s, i) => `<option value="${s}" ${i === doneStages.length - 1 ? "selected" : ""}>${LABEL[s]}</option>`).join("")}</select>
+      <button class="btn" ${running || !any ? "disabled" : ""} onclick="redo()">Redo from here</button></span>
+      <button class="btn" ${running || !info.timeline ? "disabled" : ""} onclick="run('render')" title="Rebuild the video from the finished panels, voice and music. No AI calls, free.">Rebuild video only</button>
+      <button class="btn ghost small" style="margin-left:auto" ${running ? "disabled" : ""} onclick="del()">Delete</button>
+    </div>
+    <div class="help" id="redoPreview"></div>`;
+}
+function downstream(stage) {
+  const hit = new Set([stage]);
+  for (const s of STAGES) if ((state.depends[s] || []).some((d) => hit.has(d))) hit.add(s);
+  return STAGES.filter((s) => hit.has(s));
+}
+function redoPreview() {
+  const box = $("#redoPreview"), sel = $("#fromStage");
+  if (!box || !sel || sel.disabled || !sel.value) { if (box) box.innerHTML = ""; return; }
+  const redo = downstream(sel.value), info = state.info;
+  const keeps = info.stages.filter((s) => s.done && !redo.includes(s.stage)).map((s) => LABEL[s.stage]);
+  box.innerHTML = `<b>Redo from ${esc(LABEL[sel.value])}:</b> keeps ${keeps.length ? esc(keeps.join(", ")) : "nothing"} · redoes ${esc(redo.map((s) => LABEL[s]).join(", "))}`;
+}
+async function redo() {
+  const from = $("#fromStage").value;
+  const redo = downstream(from).map((s) => LABEL[s]).join(", ");
+  if (!confirm(`Redo from ${LABEL[from]}?\n\nThis redoes: ${redo}.\nEverything else is kept.`)) return;
+  await run(from);
+}
+async function stopRun() {
+  try { await api(`/api/projects/${state.current}/stop`, { method: "POST", body: {} }); toast("Stopping after the current step…"); await refresh(); } catch (e) { toast(e.message); }
+}
+async function useDeepInfra() {
+  try {
+    await api(`/api/projects/${state.current}/settings`, { method: "PUT", body: { imageProvider: "deepinfra" } });
+    toast("This film now draws on DeepInfra");
+    await run();
+  } catch (e) { toast(e.message); }
+}
+
 function currentStage(info) {
   if (!info.job.running) return null;
-  return info.stages.find((s) => !s.done)?.stage ?? null;
+  return info.job.stage || (info.stages.find((s) => !s.done)?.stage ?? null);
 }
 
 function render() {
@@ -425,18 +521,13 @@ function render() {
   $("#main").innerHTML = `
     <h1>${esc(title)}</h1>
     <p class="logline">${esc(info.bible?.logline || (info.bible ? info.bible.genre : "Not analysed yet."))}</p>
-    <div class="stages">${info.stages.map((s) => `<div class="stage ${s.done ? "done" : ""} ${s.stage === now ? "now" : ""}">${s.stage}</div>`).join("")}</div>
-    <div class="row">
-      <button class="btn primary" ${running ? "disabled" : ""} onclick="run()">${info.stages.every((s) => s.done) ? "✓ Complete" : info.stages.some((s) => s.done) ? "Resume ▶" : "Direct ▶"}</button>
-      <select id="fromStage" style="width:auto" ${running ? "disabled" : ""}>${STAGES.map((s) => `<option value="${s}">from ${s}</option>`).join("")}</select>
-      <button class="btn" ${running ? "disabled" : ""} onclick="run($('#fromStage').value)">Re-run</button>
-      <button class="btn" ${running || !info.timeline ? "disabled" : ""} onclick="run('render')">Re-render</button>
-      ${running ? `<span class="pulse">● ${esc(info.job.task)}${now ? ` — ${now}` : ""}</span>${waitBadge(info.job.wait)}` : info.job.error ? `<span style="color:var(--red2)">✗ ${esc(info.job.error)}</span>` : ""}
-      <button class="btn ghost small" style="margin-left:auto" ${running ? "disabled" : ""} onclick="del()">Delete</button>
-    </div>
+    <div class="stages">${info.stages.map((s) => `<div class="stage ${s.done ? "done" : ""} ${s.stage === now ? "now" : ""}" title="${esc(DOING[s.stage] || s.stage)}">${LABEL[s.stage] || s.stage}${s.count && !s.done ? ` <span class="cnt">${s.count.done}/${s.count.total}</span>` : ""}</div>`).join("")}</div>
+    ${statusCard(info, now)}
+    ${controls(info)}
     <div class="tabs">${tabs.map(([k, n]) => `<div class="tab ${state.tab === k ? "active" : ""}" onclick="state.tab='${k}';render()">${n}</div>`).join("")}</div>
     <div id="tab"></div>`;
   ({ film: tabFilm, storyboard: tabBoard, cast: tabCast, settings: tabSettings, log: tabLog })[state.tab]();
+  redoPreview();
 }
 
 function tabFilm() {

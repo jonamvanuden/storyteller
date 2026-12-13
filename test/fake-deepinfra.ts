@@ -81,7 +81,7 @@ export type ReviewScript = Record<string, { score: number; issues: string[]; fix
 
 export const SCORE = { prompt: "dark ambient, low strings, sparse piano, 70 bpm, rain texture, instrumental, no vocals, cinematic underscore", mood: "melancholic", bpm: 70 };
 
-export function fakeDeepInfra(opts: { rejectEditModel?: string; failEditOnce?: boolean; musicRejectsFullBody?: boolean; reviews?: ReviewScript; visionDown?: boolean } = {}) {
+export function fakeDeepInfra(opts: { imageDelayMs?: number; imageStatus?: number; rejectEditModel?: string; failEditOnce?: boolean; musicRejectsFullBody?: boolean; reviews?: ReviewScript; visionDown?: boolean } = {}) {
   const calls: Calls = { chat: [], gen: 0, edit: 0, speech: 0, music: 0, musicBodies: [], vision: [], prompts: [], editModels: [], genModels: [] };
   const queues: ReviewScript = JSON.parse(JSON.stringify(opts.reviews ?? {}));
   const imgA = png("#222222");
@@ -124,6 +124,8 @@ export function fakeDeepInfra(opts: { rejectEditModel?: string; failEditOnce?: b
       return json({ choices: [{ message: { content: "```json\n" + JSON.stringify(content) + "\n```" } }] });
     }
     if (u.endsWith("/v1/openai/images/generations")) {
+      if (opts.imageDelayMs) await new Promise((r) => setTimeout(r, opts.imageDelayMs));
+      if (opts.imageStatus) return json({ detail: "nope" }, opts.imageStatus);
       calls.gen++;
       const gb = JSON.parse(String(init!.body));
       calls.prompts.push({ kind: "gen", prompt: gb.prompt });

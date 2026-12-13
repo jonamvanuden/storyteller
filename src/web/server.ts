@@ -3,7 +3,8 @@ import { MusicLibrary } from "../music-library.js";
 import http from "node:http";
 import { createReadStream, existsSync, promises as fs, statSync } from "node:fs";
 import path from "node:path";
-import { Production, STAGES, type Stage } from "../pipeline.js";
+import { DEPENDS_ON, Production, STAGES, type Stage } from "../pipeline.js";
+import { explainProblem } from "./problems.js";
 import { Project } from "../project.js";
 import { QUALITY_PRESETS, type StorytellerConfig } from "../config.js";
 import type { FetchLike } from "../providers/deepinfra.js";
@@ -27,6 +28,14 @@ interface Job {
   error: string | null;
   /** image server status while a film waits for it (RunPod GPU / model loading) */
   wait: { state: string; since: number; detail: string } | null;
+  /** the stage running now */
+  stage: string | null;
+  startedAt: number | null;
+  finishedAt: number | null;
+  /** how the last run ended */
+  outcome: "finished" | "stopped" | "failed" | null;
+  stopping: boolean;
+  prod: Production | null;
   listeners: Set<http.ServerResponse>;
 }
 
@@ -56,7 +65,7 @@ export function createStudio(opts: StudioOptions) {
 
   const job = (id: string) => {
     let j = jobs.get(id);
-    if (!j) jobs.set(id, (j = { running: false, task: "", logs: [], error: null, wait: null, listeners: new Set() }));
+    if (!j) jobs.set(id, (j = { running: false, task: "", logs: [], error: null, wait: null, stage: null, startedAt: null, finishedAt: null, outcome: null, stopping: false, prod: null, listeners: new Set() }));
     return j;
   };
 
@@ -81,22 +90,34 @@ export function createStudio(opts: StudioOptions) {
   const start = (id: string, task: string, fn: (p: Production) => Promise<unknown>) => {
     const j = job(id);
     if (j.running) throw new HttpError(409, `busy: ${j.task}`);
-    Object.assign(j, { running: true, task, error: null });
+    Object.assign(j, { running: true, task, error: null, stage: null, startedAt: Date.now(), finishedAt: null, outcome: null, stopping: false });
     emit(id, "state", { running: true, task });
     const p = production(id);
+    j.prod = p;
     p.onStatus = (w) => {
       j.wait = w;
       emit(id, "wait", w);
     };
+    p.onStage = (s) => {
+      j.stage = s;
+      emit(id, "state", { running: true, task, stage: s });
+    };
     fn(p)
-      .then(() => emit(id, "log", `✓ ${task} finished`))
+      .then(() => {
+        j.outcome = "finished";
+        emit(id, "log", `✓ ${task} finished`);
+      })
       .catch((e: Error) => {
         j.error = e.message;
-        emit(id, "log", `✗ ${e.message}`);
+        j.outcome = e.name === "StoppedError" ? "stopped" : "failed";
+        emit(id, "log", e.name === "StoppedError" ? "■ stopped by you · everything finished so far is saved" : `✗ ${e.message}`);
       })
       .finally(() => {
         j.running = false;
         j.wait = null;
+        j.prod = null;
+        j.stopping = false;
+        j.finishedAt = Date.now();
         emit(id, "state", { running: false, task, error: j.error });
       });
   };
@@ -125,7 +146,19 @@ export function createStudio(opts: StudioOptions) {
       qa: await readQa(dir),
       qaSummary: existsSync(path.join(dir, "shots", ".qa", "summary.json")) ? JSON.parse(await fs.readFile(path.join(dir, "shots", ".qa", "summary.json"), "utf8")) : null,
       files,
-      job: { running: j.running, task: j.task, error: j.error, wait: j.wait },
+      job: {
+        running: j.running,
+        task: j.task,
+        error: j.error,
+        wait: j.wait,
+        stage: j.stage,
+        startedAt: j.startedAt,
+        finishedAt: j.finishedAt,
+        outcome: j.outcome,
+        stopping: j.stopping,
+        problem: j.error ? explainProblem(j.error, { imageProvider: prod.cfg.imageProvider }) : null,
+      },
+      imageProvider: prod.cfg.imageProvider,
     };
   }
 
@@ -182,6 +215,7 @@ export function createStudio(opts: StudioOptions) {
           return { dir: c.musicLibrary, count: tracks.length, default: c.musicMode === "library" };
         })(),
         stages: STAGES,
+        depends: DEPENDS_ON,
         artStyles: Object.values(ART_STYLES).map((a) => ({ id: a.id, label: a.label, description: a.description })),
         quality: Object.fromEntries(Object.entries(QUALITY_PRESETS).map(([k, p]) => [k, { label: p.label, estimate: p.estimate, llm: p.llmModel, image: p.imageModel, edit: p.editModel, qa: p.qa ? p.qaModel : null }])),
       });
@@ -266,6 +300,14 @@ export function createStudio(opts: StudioOptions) {
             await production(id).invalidate("music");
           }
           return json(res, { ok: true, musicChanged });
+        }
+        case "stop": {
+          const j = job(id);
+          if (!j.running || !j.prod) throw new HttpError(409, "nothing is running");
+          j.stopping = true;
+          j.prod.stop();
+          emit(id, "log", "■ stopping after the current step… (everything finished stays saved)");
+          return json(res, { ok: true });
         }
         case "run": {
           const from = body.from as Stage | undefined;

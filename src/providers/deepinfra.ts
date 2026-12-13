@@ -39,6 +39,14 @@ export interface ChatMessage {
  * One key, every modality: chat (directors), images (FLUX), reference-guided edits
  * (character consistency) and speech (the narrator).
  */
+/** Thrown when the user stops a run: everything finished so far stays saved. */
+export class StoppedError extends Error {
+  constructor() {
+    super("stopped by you");
+    this.name = "StoppedError";
+  }
+}
+
 /** What the image server is doing while we wait for it (RunPod: no GPU yet, or the worker is loading models). */
 export interface ImageWait {
   state: "gpu" | "loading";
@@ -53,6 +61,15 @@ export class DeepInfra {
   /** Called while image calls wait for the image server, and with null once it is ready. */
   onWait: (w: ImageWait | null) => void = () => {};
   private imageReadyAt = 0;
+  private stopped = false;
+
+  /** Stop: no new API calls start; the one in flight finishes, then the run ends with StoppedError. */
+  stop() {
+    this.stopped = true;
+  }
+  private checkStopped() {
+    if (this.stopped) throw new StoppedError();
+  }
   private imageReadyWait: Promise<void> | null = null;
   /** Called after every API call (success or failure). */
   onEvent: (e: CallEvent) => void = () => {};
@@ -75,6 +92,7 @@ export class DeepInfra {
   private async request(path: string, init: RequestInit, attempts = 4, target: { base: string; key: string; name: string; timeoutMs?: number } = { base: this.cfg.baseUrl, key: this.cfg.apiKey, name: "DeepInfra" }): Promise<Response> {
     let lastErr: unknown;
     for (let i = 0; i < attempts; i++) {
+      this.checkStopped();
       try {
         const res = await this.fetch(this.url(path, target.base), {
           ...init,
@@ -91,6 +109,7 @@ export class DeepInfra {
         }
         throw err;
       } catch (e) {
+        if (e instanceof StoppedError) throw e;
         if (e instanceof DeepInfraError && e.status < 500 && e.status !== 429) throw e;
         lastErr = e;
         if (i < attempts - 1) await sleep(1000 * 2 ** i);
@@ -234,6 +253,10 @@ export class DeepInfra {
     const deadline = since + this.cfg.imageWaitMinutes * 60_000;
     let waited = false;
     for (;;) {
+      if (this.stopped) {
+        if (waited) this.onWait(null);
+        throw new StoppedError();
+      }
       let state: ImageWait["state"] = "gpu";
       let detail = "";
       try {

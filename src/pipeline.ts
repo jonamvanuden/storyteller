@@ -1,7 +1,7 @@
 import { promises as fs, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { loadConfig, type StorytellerConfig } from "./config.js";
-import { DeepInfra, type CallEvent, type FetchLike, type ImageWait } from "./providers/deepinfra.js";
+import { DeepInfra, StoppedError, type CallEvent, type FetchLike, type ImageWait } from "./providers/deepinfra.js";
 import { Project } from "./project.js";
 import { analyzeStory } from "./directors/story-analyst.js";
 import { directArt } from "./directors/art-director.js";
@@ -177,6 +177,16 @@ export class Production {
     return this._di;
   }
 
+  /** The stage that is running now (studio status card); null when the run ends. */
+  onStage: (s: Stage | null) => void = () => {};
+  private stopRequested = false;
+
+  /** Stop cleanly: the call in flight finishes, nothing new starts, everything finished stays saved. */
+  stop() {
+    this.stopRequested = true;
+    this._di?.stop();
+  }
+
   /** Live "waiting for the image server" status (studio shows it with a timer). */
   onStatus: (w: ImageWait | null) => void = () => {};
   private waitLog: { state: string; at: number; since: number } | null = null;
@@ -257,7 +267,9 @@ export class Production {
         this.log(`✓ ${n} ${stage}: already done, reusing`);
         continue;
       }
+      if (this.stopRequested) throw new StoppedError();
       this.log(`▶ ${n} ${stage}: ${STAGE_INFO[stage]}`);
+      this.onStage(stage);
       const ts = Date.now();
       await this.stage(stage);
       this.log(`✓ ${n} ${stage} done in ${fmtTime(Date.now() - ts)}`);
@@ -592,10 +604,20 @@ export class Production {
   cast = () => this.project.readJson<Cast>("cast.json");
   world = () => this.project.readJson<World>("world.json");
 
-  async status() {
-    return Promise.all(
-      STAGES.map(async (s) => ({ stage: s, done: this.project.has(OUTPUT[s]) })),
-    );
+  /** Each stage: done or not, and for the steps that make many files, how many are there (e.g. panels 12/18). */
+  async status(): Promise<{ stage: Stage; done: boolean; count?: { done: number; total: number } }[]> {
+    const p = this.project;
+    const read = async <T>(f: string) => (p.has(f) ? p.readJson<T>(f).catch(() => null) : null);
+    const bible = await read<StoryBible>("story-bible.json");
+    const board = await read<Storyboard>("storyboard.json");
+    const count = (files: string[]) => (files.length ? { done: files.filter((f) => p.has(f)).length, total: files.length } : undefined);
+    const counts: Partial<Record<Stage, { done: number; total: number } | undefined>> = {
+      cast: bible ? count(bible.characters.map((c) => `characters/${c.id}/master.png`)) : undefined,
+      world: bible ? count(bible.locations.map((l) => `locations/${l.id}.png`)) : undefined,
+      panels: board ? count(board.shots.map((s) => `shots/${s.id}.png`)) : undefined,
+      narrate: board ? count(board.shots.filter((s) => s.narration.trim()).map((s) => `audio/${s.id}.wav`)) : undefined,
+    };
+    return STAGES.map((s) => ({ stage: s, done: p.has(OUTPUT[s]), ...(counts[s] ? { count: counts[s] } : {}) }));
   }
 }
 
