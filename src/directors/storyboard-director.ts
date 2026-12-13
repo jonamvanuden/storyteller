@@ -1,8 +1,9 @@
+import { z } from "zod";
 import type { DeepInfra } from "../providers/deepinfra.js";
-import { CAMERA_PRESETS, EFFECTS, LOOP_ROLES, SHOT_TYPES, TRANSITIONS, StoryboardSchema, type StoryBible, type Storyboard, type Style } from "../types.js";
+import { CAMERA_PRESETS, EFFECTS, LOOP_ROLES, SHOT_TYPES, TRANSITIONS, StoryboardSchema, type Shot, type StoryBible, type Storyboard, type Style } from "../types.js";
 import { normalizeText } from "../util.js";
 import { getArtStyle } from "../styles.js";
-import { enforceBudget, shotBudget, type Pacing } from "./pacing.js";
+import { enforceBudget, shotBudget, type Pacing, type ShotBudget } from "./pacing.js";
 
 const BASE_SYSTEM = `You are the director of a narrated MEDIUM. You do not just cut the script every few seconds:
 you decide what the audience should SEE and FEEL at each moment, like a film director storyboarding.
@@ -58,7 +59,16 @@ export interface StoryboardOptions {
   pacing?: Pacing;
   maxShots?: number | null;
   speechSpeed?: number;
+  /** Above this many planned shots the storyboard is directed in two passes (outline, then per section). */
+  longFormShots?: number;
+  /** Rough words per section in the two-pass storyboard. */
+  sectionWords?: number;
 }
+
+/** About 3 minutes of narration at normal pacing; one storyboard call handles this reliably. */
+export const LONG_FORM_SHOTS = 40;
+/** About 2 minutes of narration per section: small enough output for one call, big enough to be a real sequence. */
+export const SECTION_WORDS = 300;
 
 export async function storyboard(
   di: DeepInfra,
@@ -72,6 +82,10 @@ export async function storyboard(
   const opts: StoryboardOptions = typeof optsOrSeconds === "object" && optsOrSeconds ? optsOrSeconds : { targetSeconds: optsOrSeconds as number | null };
   const targetSeconds = opts.targetSeconds ?? null;
   const budget = shotBudget(script, opts.pacing ?? "normal", opts.maxShots ?? null, opts.speechSpeed ?? 1);
+  const sections = splitSections(script, opts.sectionWords ?? SECTION_WORDS);
+  if (budget.target > (opts.longFormShots ?? LONG_FORM_SHOTS) && sections.length > 1) {
+    return longFormStoryboard(di, script, sections, bible, style, budget, SYSTEM, targetSeconds, log);
+  }
   const user = [
     `STYLE: ${style.name} — ${style.atmosphere}`,
     `CAST: ${bible.characters.map((c) => `${c.id} (${c.name}, ${c.role})`).join(", ") || "none"}`,
@@ -117,6 +131,202 @@ export function sanitize(board: Storyboard, script: string, bible: StoryBible, l
     if (coverage < 0.9) throw new Error("storyboard dropped too much of the script; re-run the storyboard stage");
   }
   return { shots };
+}
+
+// ─── Long form: plan the whole film first, then storyboard it section by section ───────────────
+
+const wordCount = (s: string) => s.split(/\s+/).filter(Boolean).length;
+
+/**
+ * Splits a script into sections of roughly `targetWords` words, only ever at sentence ends and preferring
+ * paragraph breaks. The sections, joined in order, are the script word for word.
+ */
+export function splitSections(script: string, targetWords = SECTION_WORDS): string[] {
+  const units: { text: string; paragraphEnd: boolean }[] = [];
+  for (const para of script.split(/\n\s*\n/)) {
+    const sentences = para.trim().split(/(?<=[.!?…]["'”’)\]]*)\s+/).filter(Boolean);
+    sentences.forEach((text, i) => units.push({ text: text.replace(/\s+/g, " "), paragraphEnd: i === sentences.length - 1 }));
+  }
+  const sections: string[] = [];
+  let current: string[] = [];
+  let words = 0;
+  for (const u of units) {
+    current.push(u.text);
+    words += wordCount(u.text);
+    if (words >= targetWords && (u.paragraphEnd || words >= targetWords * 1.4)) {
+      sections.push(current.join(" "));
+      current = [];
+      words = 0;
+    }
+  }
+  if (current.length) {
+    // a tiny tail is not a sequence of its own
+    if (sections.length && words < targetWords * 0.4) sections[sections.length - 1] += " " + current.join(" ");
+    else sections.push(current.join(" "));
+  }
+  return sections;
+}
+
+const OutlineSchema = z.object({
+  sections: z
+    .array(
+      z.object({
+        beat: z.string().catch("").default(""),
+        mood: z.string().catch("").default(""),
+        shots: z.number().catch(0).default(0),
+        plant: z.array(z.string()).catch([]).default([]),
+        payoff: z.array(z.string()).catch([]).default([]),
+      }),
+    )
+    .min(1),
+});
+export type Outline = z.infer<typeof OutlineSchema>;
+
+const OUTLINE_SYSTEM = `You are the director of a long narrated MEDIUM, planning it in sequences before anyone storyboards a single shot.
+The script is already split into numbered SECTIONS. For EVERY section, in order, decide:
+- "beat": what this sequence does for the story (one sentence),
+- "mood": its emotional tone,
+- "shots": how many shots it deserves (the totals must add up to the SHOT BUDGET; give big moments more shots),
+- "plant": the visual questions this sequence opens and leaves unanswered (a hidden face, a clue, a threat),
+- "payoff": earlier questions this sequence answers (use the exact wording you used when planting them).
+Retention structure across the whole film: section 1 opens with a hook; every section ends on an open question so the
+viewer never feels safe to leave; every planted question is paid off later; the last section ends on a cliffhanger
+with at least one question still open.
+
+JSON shape:
+{"sections":[{"beat":string,"mood":string,"shots":number,"plant":string[],"payoff":string[]}]}`;
+
+const SECTION_RULES = `
+LONG FORM — you are storyboarding ONE SECTION of a longer film, following the director's FILM PLAN.
+- The "narration" fields of YOUR shots must reproduce THIS SECTION's text VERBATIM, not the whole script.
+- Continue seamlessly from the PREVIOUS SHOTS: do not repeat their camera on your first shot, do not re-establish what was just shown.
+- Plant and pay off exactly the questions the plan gives this section.
+- "hook" only on the very first shot of the film. "cliffhanger" only on the very last shot of the film.
+  Every other section ends on an "open" or "closeOpen" shot that leaves a question hanging.`;
+
+/** Shots per section: the plan's numbers scaled to the budget, falling back to word share. */
+export function allocateShots(sections: string[], outline: Outline | null, total: number): number[] {
+  const words = sections.map(wordCount);
+  const allWords = words.reduce((a, b) => a + b, 0) || 1;
+  const planned = outline && outline.sections.length === sections.length ? outline.sections.map((s) => Math.max(0, s.shots)) : null;
+  const plannedSum = planned?.reduce((a, b) => a + b, 0) ?? 0;
+  const raw = sections.map((_, i) => (planned && plannedSum > 0 ? (planned[i]! / plannedSum) * total : (words[i]! / allWords) * total));
+  const out = raw.map((r) => Math.max(2, Math.round(r)));
+  // nudge rounding so the sum matches the budget
+  let diff = total - out.reduce((a, b) => a + b, 0);
+  for (let i = 0; diff !== 0 && i < out.length * 4; i++) {
+    const k = i % out.length;
+    if (diff > 0) {
+      out[k]!++;
+      diff--;
+    } else if (out[k]! > 2) {
+      out[k]!--;
+      diff++;
+    }
+  }
+  return out;
+}
+
+/** Keeps the loop chain valid across section seams. */
+export function fixSectionLoops(shots: Shot[], index: number, count: number): Shot[] {
+  const first = index === 0;
+  const last = index === count - 1;
+  return shots.map((s, i) => {
+    let loop = s.loop;
+    if (loop === "hook" && !(first && i === 0)) loop = "open";
+    if (loop === "cliffhanger" && !(last && i === shots.length - 1)) loop = "closeOpen";
+    if (first && i === 0) loop = "hook";
+    if (last && i === shots.length - 1) loop = "cliffhanger";
+    return loop === s.loop ? s : { ...s, loop };
+  });
+}
+
+async function longFormStoryboard(
+  di: DeepInfra,
+  script: string,
+  sections: string[],
+  bible: StoryBible,
+  style: Style,
+  budget: ShotBudget,
+  system: string,
+  targetSeconds: number | null,
+  log: (m: string) => void,
+): Promise<Storyboard> {
+  const medium = getArtStyle(style.artStyle).medium;
+  log(`  long script: two-pass storyboard, ${sections.length} sections, ~${budget.target} shots`);
+  const context = [
+    `STYLE: ${style.name} — ${style.atmosphere}`,
+    `STORY: ${bible.title} — ${bible.logline}`,
+    `CAST: ${bible.characters.map((c) => `${c.id} (${c.name}, ${c.role})`).join(", ") || "none"}`,
+    `LOCATIONS: ${bible.locations.map((l) => `${l.id} (${l.name})`).join(", ") || "none"}`,
+    `EMOTIONAL ARC: ${bible.emotionalArc.join(" → ")}`,
+    targetSeconds ? `TARGET LENGTH: about ${targetSeconds} seconds` : "",
+  ];
+  const numbered = sections.map((s, i) => `SECTION ${i + 1}:\n"""\n${s}\n"""`).join("\n\n");
+
+  // Pass 1: the film plan
+  let outline: Outline | null = null;
+  try {
+    outline = await di.chatJSON(
+      OUTLINE_SYSTEM.replace("MEDIUM", medium),
+      [...context, `SHOT BUDGET: about ${budget.target} shots in total across ${sections.length} sections.`, numbered].filter(Boolean).join("\n"),
+      OutlineSchema,
+      { temperature: 0.7, label: "storyboard plan" },
+    );
+    if (outline.sections.length !== sections.length) {
+      log(`  ⚠ plan has ${outline.sections.length} sections, expected ${sections.length}; using word-based shot counts`);
+    }
+  } catch (e) {
+    log(`  ⚠ film plan failed (${(e as Error).message}); storyboarding sections without it`);
+    outline = null;
+  }
+  const plan = (i: number) => outline?.sections[i];
+  const alloc = allocateShots(sections, outline, budget.target);
+  const planText = sections
+    .map((_, i) => {
+      const p = plan(i);
+      return `${i + 1}. ${alloc[i]} shots${p ? ` — ${p.beat} (${p.mood})${p.plant.length ? ` | plants: ${p.plant.join("; ")}` : ""}${p.payoff.length ? ` | pays off: ${p.payoff.join("; ")}` : ""}` : ""}`;
+    })
+    .join("\n");
+
+  // Pass 2: each section in order, carrying the tail of the previous one
+  const all: Shot[] = [];
+  for (let i = 0; i < sections.length; i++) {
+    const section = sections[i]!;
+    const silent = Math.max(0, Math.round((budget.silentMax * alloc[i]!) / budget.target));
+    const prev = all.slice(-3).map((s) => `- [${s.loop}] ${s.camera}, ${s.shotType}: ${s.visual}${s.narration ? ` — "${s.narration}"` : " (silent)"}`);
+    const p = plan(i);
+    const user = [
+      ...context,
+      `FILM PLAN:\n${planText}`,
+      `YOU ARE STORYBOARDING SECTION ${i + 1} OF ${sections.length}.${i === 0 ? " It opens the film." : ""}${i === sections.length - 1 ? " It ends the film." : ""}`,
+      p ? `THIS SECTION: ${p.beat} (${p.mood}). Plant: ${p.plant.join("; ") || "-"}. Pay off: ${p.payoff.join("; ") || "-"}.` : "",
+      `SHOT BUDGET FOR THIS SECTION: about ${alloc[i]} shots, at most ${silent} silent shots.`,
+      prev.length ? `PREVIOUS SHOTS (end of section ${i}):\n${prev.join("\n")}` : "",
+      `FULL SCRIPT (for context only):\n"""\n${script}\n"""`,
+      `THIS SECTION'S TEXT (storyboard exactly this):\n"""\n${section}\n"""`,
+    ]
+      .filter(Boolean)
+      .join("\n");
+
+    let lastErr: unknown;
+    let shots: Shot[] | null = null;
+    for (let attempt = 0; attempt < 2 && !shots; attempt++) {
+      const board = await di.chatJSON(system + SECTION_RULES, user, StoryboardSchema, { temperature: 0.8, label: `storyboard ${i + 1}/${sections.length}` });
+      try {
+        shots = sanitize(board, section, bible, log).shots;
+      } catch (e) {
+        lastErr = e;
+        log(`  retrying storyboard section ${i + 1}: ${(e as Error).message}`);
+      }
+    }
+    if (!shots) throw lastErr;
+    all.push(...fixSectionLoops(shots, i, sections.length));
+    log(`  section ${i + 1}/${sections.length}: ${shots.length} shots`);
+  }
+
+  const clean = sanitize({ shots: all }, script, bible, log);
+  return { shots: enforceBudget(clean.shots, budget, log) };
 }
 
 function wordCoverage(wanted: string, told: string) {
