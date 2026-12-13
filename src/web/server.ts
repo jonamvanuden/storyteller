@@ -430,9 +430,31 @@ async function readQa(dir: string) {
   for (const f of await fs.readdir(qaDir)) {
     if (!f.endsWith(".json")) continue;
     try {
-      const r = JSON.parse(await fs.readFile(path.join(qaDir, f), "utf8")) as { shotId: string; passed: boolean; score: number | null; chosen: number; attempts: { review: { issues: string[]; notes: string } | null }[] };
+      const r = JSON.parse(await fs.readFile(path.join(qaDir, f), "utf8")) as {
+        shotId: string;
+        passed: boolean;
+        score: number | null;
+        chosen: number;
+        attempts: { attempt: number; mode: string; file: string; fix?: string; error?: string; review: { score: number; pass: boolean; issues: string[]; notes: string; fix: string } | null }[];
+      };
       const chosen = r.attempts[r.chosen - 1]?.review;
-      out[r.shotId] = { passed: r.passed, score: r.score, attempts: r.attempts.length, issues: chosen?.issues ?? [], notes: chosen?.notes ?? "" };
+      // every try, with its picture (cache-busted by mtime) and the art check's verdict, for the storyboard's ‹ › browser
+      const tries = r.attempts.map((a) => {
+        const abs = path.join(dir, a.file);
+        return {
+          n: a.attempt,
+          file: existsSync(abs) ? a.file : null,
+          v: existsSync(abs) ? Math.round(statSync(abs).mtimeMs) : 0,
+          mode: a.mode,
+          score: a.review?.score ?? null,
+          pass: a.review?.pass ?? null,
+          issues: a.review?.issues ?? [],
+          notes: a.review?.notes ?? "",
+          fix: a.fix ?? "",
+          error: a.error ?? "",
+        };
+      });
+      out[r.shotId] = { passed: r.passed, score: r.score, attempts: r.attempts.length, chosen: r.chosen, issues: chosen?.issues ?? [], notes: chosen?.notes ?? "", tries };
     } catch {
       /* ignore broken report */
     }

@@ -115,6 +115,13 @@
   input[type=range] { width: 100%; accent-color: var(--red); }
   .btn.big { padding: 12px 22px; font-size: 15px; }
   .hidden { display: none !important; }
+  .tryarrow { position: absolute; top: 50%; transform: translateY(-50%); width: 34px; height: 46px; border: 1px solid var(--line); background: rgba(0,0,0,.7); color: var(--paper); font-size: 24px; line-height: 1; cursor: pointer; z-index: 2; }
+  .tryarrow.l { left: 6px; } .tryarrow.r { right: 6px; }
+  .tryarrow:hover:not(:disabled) { border-color: var(--paper); }
+  .tryarrow:disabled { opacity: .25; cursor: default; }
+  .trycap { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 9px; font: 11.5px var(--mono); background: rgba(0,0,0,.82); color: var(--paper); }
+  .trycap.bad { color: var(--red2); } .trycap.ok { color: var(--paper); } .trycap.used { color: var(--ok); }
+  .tryinfo { font-size: 12px; line-height: 1.45; border-left: 2px solid var(--line); padding-left: 8px; }
   .statuscard { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin: 0 0 14px; padding: 12px 16px; background: var(--ink2); border: 1px solid var(--line); border-left: 3px solid var(--dim); max-width: 1100px; }
   .statuscard.run { border-left-color: var(--red); }
   .statuscard.bad { border-left-color: var(--red2); background: rgba(226,50,43,.07); }
@@ -152,7 +159,7 @@ const LOOP_ICON = { hook: "🪝 HOOK", open: "❓ OPEN", closeOpen: "↻ CLOSE +
 const VOICES = [["auto","Auto (from story)"],["am_michael","Michael — US male"],["am_adam","Adam — US male"],["bm_george","George — UK male"],["af_heart","Heart — US female"],["af_bella","Bella — US female"],["bf_emma","Emma — UK female"]];
 const LABEL = { analyze: "read script", style: "art style", storyboard: "storyboard", cast: "draw cast", world: "draw world", panels: "panels", narrate: "voice", timeline: "edit", music: "music", render: "video" };
 const DOING = { analyze: "Reading the script", style: "Choosing the art style", storyboard: "Storyboarding", cast: "Drawing the cast", world: "Drawing the backgrounds", panels: "Drawing the panels", narrate: "Recording the narrator", timeline: "Editing", music: "Scoring", render: "Rendering the video" };
-let state = { depends: {}, current: null, info: null, tab: "storyboard", es: null, logs: [], poll: null, presets: {}, artStyles: [], runpod: { configured: false, default: false }, library: { count: 0, dir: "", default: false } };
+let state = { tries: {}, depends: {}, current: null, info: null, tab: "storyboard", es: null, logs: [], poll: null, presets: {}, artStyles: [], runpod: { configured: false, default: false }, library: { count: 0, dir: "", default: false } };
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -531,6 +538,17 @@ async function redo() {
   if (!confirm(`Redo from ${LABEL[from]}?\n\nThis redoes: ${redo}.\nEverything else is kept.`)) return;
   await run(from);
 }
+function tryStep(id, d) {
+  const qa = state.info.qa?.[id], n = (qa?.tries ?? []).filter((t) => t.file).length;
+  const cur = state.tries[id] ?? (qa.chosen - 1);
+  state.tries[id] = Math.max(0, Math.min(n - 1, cur + d));
+  // keep unsaved edits and the scroll position: the storyboard is re-drawn
+  const keep = {}, main = $("#main"), top = main.scrollTop;
+  document.querySelectorAll(".shot textarea").forEach((t) => (keep[t.id] = t.value));
+  render();
+  for (const [k, v] of Object.entries(keep)) { const el = document.getElementById(k); if (el) el.value = v; }
+  main.scrollTop = top;
+}
 async function stopRun() {
   try { await api(`/api/projects/${state.current}/stop`, { method: "POST", body: {} }); toast("Stopping after the current step…"); await refresh(); } catch (e) { toast(e.message); }
 }
@@ -613,10 +631,17 @@ function tabBoard() {
     const dur = info.timeline?.shots.find((t) => t.id === s.id)?.duration;
     const qa = info.qa?.[s.id];
     const qaTag = qa ? `<span class="qa ${qa.passed ? "" : "bad"}" title="${esc((qa.issues.join(", ") + " " + qa.notes).trim())}">${qa.passed ? "✓" : "⚠"} QA ${qa.score ?? "?"}/10${qa.attempts > 1 ? ` · ${qa.attempts} tries` : ""}</span>` : "";
+    const tries = qa?.tries?.filter((t) => t.file) ?? [];
+    const browse = tries.length > 1;
+    const at = browse ? Math.min(state.tries[s.id] ?? (qa.chosen - 1), tries.length - 1) : 0;
+    const t = browse ? tries[at] : null;
+    const shown = t ? `/files/${state.current}/${t.file}?v=${t.v}` : img;
     return `<div class="shot">
-      <div class="img ${img ? "" : "none"}" ${img ? `style="background-image:url('${img}')" onclick="zoom('${img}')"` : ""}>
-        ${img ? "" : pending}<span class="tag">${s.id.replace("shot_", "#")}${dur ? ` · ${dur.toFixed(1)}s` : ""}</span>${qaTag}</div>
+      <div class="img ${shown ? "" : "none"}" ${shown ? `style="background-image:url('${shown}')" onclick="zoom('${shown}')"` : ""}>
+        ${shown ? "" : pending}${browse ? `<button class="tryarrow l" ${at === 0 ? "disabled" : ""} onclick="event.stopPropagation();tryStep('${s.id}',-1)">‹</button><button class="tryarrow r" ${at === tries.length - 1 ? "disabled" : ""} onclick="event.stopPropagation();tryStep('${s.id}',1)">›</button>
+        <div class="trycap ${t.n === qa.chosen ? "used" : t.pass ? "ok" : "bad"}">try ${at + 1}/${tries.length} · ${t.n === qa.chosen ? "✓ in the film" : t.pass ? "passed" : "✗ rejected"}${t.score != null ? ` · ${t.score}/10` : ""}${t.issues.length ? ` · ${esc(t.issues.join(", "))}` : ""}</div>` : ""}<span class="tag">${s.id.replace("shot_", "#")}${dur ? ` · ${dur.toFixed(1)}s` : ""}</span>${qaTag}</div>
       <div class="body">
+        ${t ? `<div class="tryinfo"><b>Art check, try ${at + 1}:</b> ${esc(t.notes || (t.pass ? "looks right" : "rejected"))}${t.error ? ` <span class="muted">(${esc(t.error)})</span>` : ""}${t.mode ? ` <span class="muted">· drawn with ${esc({ sheet: "all references", "single-ref": "main character only", "style-ref": "style reference", text: "text only" }[t.mode] || t.mode)}</span>` : ""}${tries[at + 1]?.fix ? `<div class="muted" style="margin-top:3px">→ fix for try ${at + 2}: ${esc(tries[at + 1].fix)}</div>` : ""}</div>` : ""}
         <div class="meta">${LOOP_ICON[s.loop] ? `<b style="color:var(--paper)">${LOOP_ICON[s.loop]}</b>${s.question ? ` <span title="${esc(s.question)}">${esc(s.question.slice(0, 48))}</span>` : ""}<br>` : ""}${esc(s.shotType)} · ${esc(s.camera)}${s.effects.length ? " · " + s.effects.join(", ") : ""}${s.transition === "fade" ? " · fade" : ""}${s.characters.length ? "<br>👤 " + s.characters.join(", ") : ""}</div>
         <div><label>Narration</label><textarea class="narr" id="n_${s.id}" placeholder="(silent beat)">${esc(s.narration)}</textarea></div>
         <div><label>Panel</label><textarea id="v_${s.id}">${esc(s.visual)}</textarea></div>
