@@ -116,10 +116,10 @@ Every run prints a header (style, quality, models), then for each step what it's
 | | Low: drafts | Medium: default | High: best consistency |
 |---|---|---|---|
 | Director (LLM) | Llama-3.3-70B-Turbo | Qwen3-235B-A22B-Instruct-2507 | DeepSeek-V3.1 |
-| Images | FLUX-1-schnell | FLUX-1-dev | FLUX-2-pro (800×1440) |
-| Character panels | FLUX.1-Kontext-dev | FLUX.1-Kontext-dev | FLUX-2-pro (multi-reference), Kontext fallback |
+| Images | FLUX-1-schnell | FLUX-1-dev | FLUX-2-klein-4b |
+| Character panels | FLUX.1-Kontext-dev | FLUX.1-Kontext-dev | FLUX-2-klein-4b, Kontext fallback |
 | Art check (QA) | off | Qwen3-VL-30B, 1 redraw | Qwen3-VL-235B, 3 redraws |
-| Rough cost | $0.10–0.20 / min | $0.30–0.50 / min | $1–2 / min |
+| Rough cost | $0.10–0.20 / min | $0.30–0.50 / min | $0.40–0.70 / min |
 
 Narrator (Kokoro) and music (ACE-Step) are the same in every preset. Any single model can still be overridden.
 

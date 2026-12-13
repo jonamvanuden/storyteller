@@ -278,7 +278,7 @@ function qualityChanged() {
   const k = $("#sQuality")?.value, p = state.presets[k];
   const box = $("#qualityInfo"); if (!box || !p) return;
   const short = (m) => (m || "").split("/").pop();
-  const what = { low: "Quick, cheap drafts to test a script. Art is rougher and less consistent.", medium: "Good art and consistent characters for most films.", high: "The strongest image model and the strictest art check, for finished episodes." }[k] || "";
+  const what = { low: "Quick, cheap drafts to test a script. Art is rougher and less consistent.", medium: "Good art and consistent characters for most films.", high: "FLUX.2 Klein 4B for images and characters plus the strictest art check, for finished episodes." }[k] || "";
   box.innerHTML = `${what} <b>${esc(p.estimate)}</b><br><span style="opacity:.75">Images ${esc(short(p.image))} · characters ${esc(short(p.edit))} · director ${esc(short(p.llm))} · art check ${p.qa ? esc(short(p.qa)) : "off"}</span>`;
   const qa = $("#sQa"); if (qa && !qa.dataset.touched) qa.checked = !!p.qa;
 }

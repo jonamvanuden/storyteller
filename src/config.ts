@@ -110,14 +110,15 @@ export const QUALITY_PRESETS: Record<Quality, QualityPreset> = {
   high: {
     label: "High: best consistency",
     llmModel: "deepseek-ai/DeepSeek-V3.1",
-    imageModel: "black-forest-labs/FLUX-2-pro",
-    editModel: "black-forest-labs/FLUX-2-pro",
+    imageModel: "black-forest-labs/FLUX-2-klein-4b",
+    editModel: "black-forest-labs/FLUX-2-klein-4b",
     editFallbackModel: "black-forest-labs/FLUX.1-Kontext-dev",
     qa: true,
     qaModel: "Qwen/Qwen3-VL-235B-A22B-Instruct",
     qaRetries: 3,
-    sizes: { vertical: "800x1440", landscape: "1440x800", square: "1440x1440" },
-    estimate: "≈ $1–2 / min",
+    // Klein is billed per megapixel: keep panels just under 1 MP
+    sizes: { vertical: "768x1344", landscape: "1344x768", square: "1024x1024" },
+    estimate: "≈ $0.40–0.70 / min",
   },
 };
 
