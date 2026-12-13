@@ -137,6 +137,7 @@
   .stage .cnt { font-family: var(--mono); opacity: .9; }
   .waitbadge { margin-left: 12px; padding: 3px 10px; border: 1px solid #c9a227; color: #f0d36b; background: rgba(201,162,39,.08); font-size: 12.5px; }
   .waitbadge b { font-family: var(--mono); }
+  .waitbadge.bad { border-color: var(--red2); color: var(--red2); background: rgba(226,50,43,.08); }
 </style>
 </head>
 <body>
@@ -460,8 +461,8 @@ function renderLog() {
 /** "⏳ Waiting for a RunPod GPU · 2:15": the timer ticks in the browser (see tickWaits). */
 function waitBadge(w) {
   if (!w) return "";
-  const what = w.state === "gpu" ? "Waiting for a GPU worker on RunPod (none free yet)" : "RunPod worker starting: loading the models";
-  return ` <span class="waitbadge" title="${esc(w.detail || "")}">⏳ ${what} · <b data-since="${w.since}">${clock(Date.now() - w.since)}</b></span>`;
+  const what = w.message || (w.state === "gpu" ? "Waiting for a GPU worker on RunPod (none free yet)" : w.state === "starting" ? "RunPod worker starting" : w.state === "unhealthy" ? "RunPod worker unhealthy" : "RunPod worker starting: loading the models");
+  return ` <span class="waitbadge ${w.state === "unhealthy" ? "bad" : ""}" title="${esc(w.detail || "")}">${w.state === "unhealthy" ? "⚠" : "⏳"} ${esc(what)} · <b data-since="${w.since}">${clock(Date.now() - w.since)}</b></span>`;
 }
 function clock(ms) {
   const s = Math.max(0, Math.round(ms / 1000));

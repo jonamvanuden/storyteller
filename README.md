@@ -194,6 +194,10 @@ The URL and key only apply to films that use local/RunPod images, so DeepInfra f
 **Waiting for the GPU:** before drawing, storyteller checks the server's `/ping` (200 ready, 204 loading, no answer =
 no worker yet). While it waits, the log says so every 30 s and the studio shows a live badge, e.g.
 *⏳ Waiting for a GPU worker on RunPod (none free yet) · 2:15*, then *RunPod worker starting: loading the models*.
+On a RunPod endpoint it also asks RunPod's API (`GET /v2/serverless/<id>/workers`) why: *RunPod: no GPU available right
+now*, *a worker is assigned, but its host has no free GPU (throttled)*, *worker starting (RTX 4090, EU-RO-1)*, *loading the
+models*, or *the worker is unhealthy* (check its logs). That needs a RunPod key with `serverless:read` (a Read/Write key has
+it); without it you get the plain messages. The endpoint id comes from the URL (`STORYTELLER_RUNPOD_ENDPOINT_ID` to override).
 It waits up to `STORYTELLER_IMAGE_WAIT_MINUTES` (60), then stops with a clear error so you can resume later. Or let it
 fall back: with *If no RunPod GPU comes free after N min* (studio) / `STORYTELLER_IMAGE_FALLBACK_MINUTES`, a run that finds
 no GPU worker in time finishes its images on DeepInfra (`STORYTELLER_FALLBACK_IMAGE_MODEL`, default FLUX.2 Klein 4B);

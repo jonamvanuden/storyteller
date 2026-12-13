@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import { RunPodStatus, describeWait, endpointIdFromUrl, type WaitState } from "./runpod-status.js";
 import type { StorytellerConfig } from "../config.js";
 
 export type FetchLike = typeof fetch;
@@ -49,7 +50,10 @@ export class StoppedError extends Error {
 
 /** What the image server is doing while we wait for it (RunPod: no GPU yet, or the worker is loading models). */
 export interface ImageWait {
-  state: "gpu" | "loading";
+  /** gpu: no GPU yet / throttled · starting: worker booting · loading: models loading · unhealthy: worker broken */
+  state: WaitState;
+  /** RunPod's own account of it, when its API answers (e.g. "RunPod: no GPU available right now") */
+  message?: string;
   /** ms epoch when the wait started */
   since: number;
   /** last thing the server said, for the log */
@@ -63,6 +67,15 @@ export class DeepInfra {
   /** Called while image calls wait for the image server, and with null once it is ready. */
   onWait: (w: ImageWait | null) => void = () => {};
   private imageReadyAt = 0;
+  private runpod: RunPodStatus | null | undefined;
+
+  /** RunPod worker status for the image endpoint, if it is a RunPod endpoint (else null). */
+  private runpodStatus(): RunPodStatus | null {
+    if (this.runpod !== undefined) return this.runpod;
+    const id = process.env.STORYTELLER_RUNPOD_ENDPOINT_ID || endpointIdFromUrl(this.cfg.imageBaseUrl);
+    this.runpod = id && this.cfg.imageApiKey ? new RunPodStatus(this.fetch, this.cfg.imageApiKey, id) : null;
+    return this.runpod;
+  }
   private stopped = false;
 
   /** Stop: no new API calls start; the one in flight finishes, then the run ends with StoppedError. */
@@ -292,6 +305,13 @@ export class DeepInfra {
         if (e instanceof DeepInfraError) throw e;
         detail = (e as Error).name === "TimeoutError" ? "no answer yet" : (e as Error).message.slice(0, 120);
       }
+      // RunPod can tell us why: no GPU, throttled, starting, unhealthy
+      let message: string | undefined;
+      const told = describeWait((await this.runpodStatus()?.summary()) ?? null, state === "loading" ? "loading" : "none");
+      if (told) {
+        state = told.state;
+        message = told.message;
+      }
       const fallback = this.cfg.imageFallbackMinutes;
       if (fallback > 0 && state === "gpu" && Date.now() - since > fallback * 60_000) {
         this.switchToCloud();
@@ -301,10 +321,11 @@ export class DeepInfra {
       }
       if (Date.now() > deadline) {
         this.onWait(null);
-        throw new Error(`image server not ready after ${this.cfg.imageWaitMinutes} min (${state === "gpu" ? "no GPU worker came up" : "worker still loading"}; last: ${detail}). Resume the film to try again.`);
+        const why = { gpu: "no GPU worker came up", loading: "worker still loading", starting: "worker still starting", unhealthy: "worker unhealthy" }[state];
+        throw new Error(`image server not ready after ${this.cfg.imageWaitMinutes} min (${why}${message ? `: ${message}` : ""}; last: ${detail}). Resume the film to try again.`);
       }
       waited = true;
-      this.onWait({ state, since, detail });
+      this.onWait({ state, since, detail, ...(message ? { message } : {}) });
       await sleep(this.cfg.imageWaitPollMs);
     }
   }

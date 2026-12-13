@@ -17,6 +17,22 @@ export function explainProblem(message: string, opts: { imageProvider?: string }
   if (/stopped by you/.test(m)) {
     return { kind: "stopped", title: "Stopped by you", hint: "Everything finished so far is saved. Continue picks up where it stopped.", actions: ["continue"] };
   }
+  if (/image server not ready after/.test(m) && /worker unhealthy/.test(m)) {
+    return {
+      kind: "no-gpu",
+      title: "The RunPod worker is unhealthy",
+      hint: "RunPod started a worker but it keeps failing its health check: open the endpoint's worker log on RunPod (models on the attached volume? right file names?). Fix that, then continue, or finish this film on DeepInfra.",
+      actions: ["use-deepinfra", "continue"],
+    };
+  }
+  if (/image server not ready after/.test(m) && /throttled/.test(m)) {
+    return {
+      kind: "no-gpu",
+      title: "RunPod has no free GPU for your worker",
+      hint: "A worker was assigned, but its host's GPUs stayed busy (throttled). Keep waiting, finish this film on DeepInfra, or add more GPU types to the endpoint (24 GB cards like the 4090 work).",
+      actions: ["keep-waiting", "use-deepinfra", "continue"],
+    };
+  }
   if (/image server not ready after/.test(m)) {
     const loading = /worker still loading/.test(m);
     return {

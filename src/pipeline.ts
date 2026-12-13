@@ -205,7 +205,7 @@ export class Production {
       this.waitLog = null;
       return;
     }
-    const what = w.state === "gpu" ? "waiting for a GPU worker (none free yet, or one is being assigned)" : "worker is up, loading the models";
+    const what = w.message ?? (w.state === "gpu" ? "waiting for a GPU worker (none free yet, or one is being assigned)" : w.state === "starting" ? "worker is starting" : w.state === "unhealthy" ? "the worker is unhealthy" : "worker is up, loading the models");
     // log on every change, and every 30 s while it stays the same
     if (!this.waitLog || this.waitLog.state !== w.state || Date.now() - this.waitLog.at > 30_000) {
       this.log(`  ⏳ image server: ${what} · ${fmtTime(Date.now() - w.since)}${w.detail ? ` (${w.detail})` : ""}`);

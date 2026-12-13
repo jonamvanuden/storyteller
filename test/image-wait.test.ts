@@ -15,6 +15,8 @@ const local = (o: object = {}) => loadConfig({ apiKey: "di", imageProvider: "loc
 function runpod(pings: (number | "hang")[]) {
   const seen = { pings: 0, images: 0, auth: [] as string[] };
   const fetchImpl = (async (url: string, init: RequestInit = {}) => {
+    // RunPod's status API is not available here (as with a key without serverless:read): generic messages
+    if (url.startsWith("https://api.runpod.io/")) return new Response("{}", { status: 404 });
     seen.auth.push(String((init.headers as Record<string, string>)?.Authorization ?? ""));
     if (url.endsWith("/ping")) {
       const next = pings[Math.min(seen.pings++, pings.length - 1)]!;

@@ -17,6 +17,7 @@ const runpodCfg = (o: object = {}) =>
 function endpoints(pings: (number | "hang")[]) {
   const seen = { pings: 0, images: [] as { url: string; auth: string; model: string }[] };
   const fetchImpl = (async (url: string, init: RequestInit = {}) => {
+    if (url.startsWith("https://api.runpod.io/")) return new Response("{}", { status: 404 });
     if (url.endsWith("/ping")) {
       const next = pings[Math.min(seen.pings++, pings.length - 1)]!;
       if (next === "hang") throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
