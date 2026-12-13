@@ -19,8 +19,29 @@ export function colorClause(style: Style) {
   return "full color";
 }
 
+/**
+ * FLUX.2 Klein has no negative prompt: every word in the prompt pulls the image towards it. "manga panel",
+ * "comic page" or "no panel borders" all make it draw comic pages, so the style text is cleaned of panel words
+ * and the prompts say what to draw instead of what not to draw.
+ */
+export function withoutPanelWords(text: string) {
+  return text
+    .replace(/\b(manga|comic|anime|graphic[- ]novel|webtoon)[- ](panels?|pages?|strips?|spreads?)\b/gi, "$1 illustration")
+    .replace(/\b(multiple |multi[- ])?(panels?|page layouts?|gutters?|split[- ]screens?|speech bubbles?)\b/gi, "")
+    .replace(/\s+,/g, ",")
+    .replace(/,(\s*,)+/g, ",")
+    .replace(/^[\s,]+|[\s,]+$/g, "")
+    .replace(/\s{2,}/g, " ");
+}
+
 export function styleClause(style: Style) {
-  return [style.promptPrefix, colorClause(style), style.lineWork, style.shading, style.lighting].filter(Boolean).join(", ");
+  return withoutPanelWords([style.promptPrefix, colorClause(style), style.lineWork, style.shading, style.lighting].filter(Boolean).join(", "));
+}
+
+/** The style's "avoid" list without panel words (naming them would draw them). */
+function avoidClause(style: Style) {
+  const a = withoutPanelWords(style.avoid ?? "");
+  return a ? ` Avoid: ${a}.` : "";
 }
 
 export function characterPrompt(c: StoryBible["characters"][number]) {
@@ -28,16 +49,19 @@ export function characterPrompt(c: StoryBible["characters"][number]) {
   return `${c.name}: ${age}${c.appearance}${c.outfit ? `, wearing ${c.outfit}` : ""}`;
 }
 
-export function masterPortraitPrompt(style: Style, c: StoryBible["characters"][number]) {
-  return `${styleClause(style)}. Character reference portrait, front-facing upper body, neutral expression, plain white background, single character, clear readable design. ${characterPrompt(c)}. Avoid: ${style.avoid}, multiple people.`;
+export function masterPortraitPrompt(style: Style, c: StoryBible["characters"][number], fix?: string) {
+  return `${styleClause(style)}. Character reference portrait: one single full-frame illustration of one person alone, front-facing upper body, neutral expression, plain white background, clear readable design. ${characterPrompt(c)}.${fix ? ` IMPORTANT: ${fix}` : ""}${avoidClause(style)}`;
 }
 
-export function locationPrompt(style: Style, l: StoryBible["locations"][number]) {
-  return `${styleClause(style)}. Background art, wide environment establishing view, no people. ${l.name}: ${l.description}. Avoid: ${style.avoid}, characters.`;
+export function locationPrompt(style: Style, l: StoryBible["locations"][number], fix?: string) {
+  return `${styleClause(style)}. Background art: one single full-frame illustration of an empty, deserted place, wide establishing view, nobody in sight. ${l.name}: ${l.description}.${fix ? ` IMPORTANT: ${fix}` : ""}${avoidClause(style)}`;
 }
 
-/** Every story panel is one image, never a comic page. */
-export const SINGLE_PANEL = "one single full-bleed illustration filling the whole frame, one continuous scene, no panel borders, no comic page layout, no gutters, no split screen, no inset panels";
+/** Every story panel is one image, never a comic page (said positively: Klein draws whatever is named). */
+export const SINGLE_PANEL = "one single full-bleed illustration filling the entire frame edge to edge, one continuous scene seen through one camera";
+
+/** Added to the prompt after the art check saw a comic page. */
+export const ONE_IMAGE_FIX = "Exactly ONE single full-frame picture of one continuous moment, edge to edge.";
 
 /**
  * The first panel is the thumbnail and the first second of the film: it has to stop the scroll.
@@ -46,7 +70,7 @@ export const SINGLE_PANEL = "one single full-bleed illustration filling the whol
 export function hookClause(style: Style) {
   const accent = style.accentColor ? `, the ${style.accentColor} accent used ONLY on that focal point` : "";
   return [
-    "SCROLL-STOPPING OPENING PANEL",
+    "SCROLL-STOPPING OPENING IMAGE",
     `one bold focal point that reads instantly even at phone-thumbnail size${accent}`,
     "a face or eyes in intense close-up, or a figure frozen at the peak of action, emotion at its maximum (shock, fear, fury, awe)",
     "something visibly wrong or mysterious that raises an urgent question: a half-hidden face, a shadow that should not be there, an object out of place",
@@ -72,7 +96,7 @@ export function panelPrompt(
     styleClause(style),
     `${SHOT_WORDS[shot.shotType]}`,
     shot.loop === "hook" || shot.id === "shot_001" ? hookClause(style) : "",
-    shot.visual,
+    withoutPanelWords(shot.visual),
     shot.mood ? `mood: ${shot.mood}` : "",
     shot.effects.includes("flashback") ? "soft hazy flashback, lighter screentones, faded edges" : "",
     chars.length ? `featuring ${chars.map((c) => c.prompt).join("; ")}` : "no people unless described",
@@ -81,7 +105,7 @@ export function panelPrompt(
     fix ? `IMPORTANT: ${fix}` : "",
   ];
   const body = parts.filter(Boolean).join(". ");
-  const avoid = `Avoid: ${style.avoid}, multiple panels, page layout, white borders.`;
+  const avoid = avoidClause(style).trim();
   if (m === "text") return `${body}. ${avoid}`;
   if (m === "style-ref")
     return `Use the reference image ONLY for its art style (line work, inking, screentones, colour treatment). Do not copy its content or composition. Draw this new scene in exactly that style: ${body}. ${avoid}`;
@@ -90,5 +114,5 @@ export function panelPrompt(
     order.length === 1
       ? `The reference image shows ${order[0]}. Keep their face, hair, outfit and the art style exactly consistent with it`
       : `The reference image is a model sheet showing, left to right: ${order.join(", ")}. Keep their faces, hair, outfits and the art style exactly consistent with the sheet, and draw each character only once`;
-  return `${intro}, but draw a completely NEW single panel in the same art style (do not copy the reference layout): ${body}. ${avoid}`;
+  return `${intro}, but draw a completely NEW single full-frame picture in the same art style (do not copy the reference layout): ${body}. ${avoid}`;
 }

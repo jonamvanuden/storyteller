@@ -72,7 +72,8 @@ describe("verbose logging", () => {
     expect(text).toMatch(/🎙 shot_001 · Kokoro-82M/);
     expect(text).toMatch(/0:00\.0 #001 .*→/);
     expect(text).toMatch(/✓ \[8\/10\] timeline done in/);
-    expect(text).toMatch(/📊 🧠 3 llm · 👁 6 vision · 🖼 \d+ image · 🎨 \d+ edit · 🎙 5 voice/);
+    // 6 panel checks + 4 reference checks (2 portraits, 2 backgrounds)
+    expect(text).toMatch(/📊 🧠 3 llm · 👁 10 vision · 🖼 \d+ image · 🎨 \d+ edit · 🎙 5 voice/);
     expect(prod.stats.calls.voice).toBe(5);
     expect(JSON.parse(readFileSync(path.join(dir, "timeline.json"), "utf8")).artStyle).toBe("stick");
   }, 120_000);

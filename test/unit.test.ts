@@ -71,7 +71,8 @@ describe("prompts", () => {
     const shot = sanitize(board, SCRIPT, bible).shots[2]!;
     const p = panelPrompt(style, shot, [{ id: "daniel", name: "Daniel", prompt: "Daniel: lean", master: "m" }], { id: "f", name: "factory", prompt: "factory", reference: "r" }, true);
     expect(p).toMatch(/left to right: Daniel, the factory/);
-    expect(p).toMatch(/manga panel/);
+    expect(p).toMatch(/manga illustration/); // still manga, but "panel" would make Klein draw comic pages
+    expect(p).not.toMatch(/\bpanels?\b/i);
     expect(p).toMatch(/red accent/);
   });
 });

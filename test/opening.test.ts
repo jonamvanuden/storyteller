@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { dynamize } from "../src/directors/film-editor.js";
 import { effectFilters } from "../src/engine/render.js";
-import { panelPrompt } from "../src/prompts.js";
+import { panelPrompt, withoutPanelWords } from "../src/prompts.js";
 import { ShotSchema, StyleSchema, type TimelineShot } from "../src/types.js";
 import { STYLE } from "./fake-deepinfra.js";
 
@@ -32,11 +32,12 @@ describe("the film opens hard on the first panel", () => {
 describe("hook panel", () => {
   it("throws every attention trick at the first panel, in the film's style", () => {
     const hook = panelPrompt(style, shot({ id: "shot_001", loop: "hook" }), [], undefined, "text");
-    expect(hook).toMatch(/SCROLL-STOPPING OPENING PANEL/);
+    expect(hook).toMatch(/SCROLL-STOPPING OPENING IMAGE/);
     expect(hook).toMatch(/red accent used ONLY on that focal point/);
     expect(hook).toMatch(/extreme contrast/);
     expect(hook.indexOf("SCROLL-STOPPING")).toBeLessThan(hook.indexOf(". v.")); // before the scene, so it weighs most
-    expect(hook.startsWith(style.promptPrefix)).toBe(true); // still the film's own art style first
+    expect(hook.startsWith(withoutPanelWords(style.promptPrefix))).toBe(true); // still the film's own art style first (minus panel words)
+    expect(hook.startsWith("manga illustration, seinen noir")).toBe(true);
   });
   it("leaves the other panels alone", () => {
     expect(panelPrompt(style, shot({ id: "shot_002", loop: "open" }), [], undefined, "text")).not.toMatch(/SCROLL-STOPPING/);

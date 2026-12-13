@@ -71,18 +71,20 @@ export interface Calls {
   music: number;
   musicBodies: any[];
   vision: { shot: string; images: number; model: string }[];
+  /** reference checks, as "portrait:<id>" / "location:<id>" */
+  refChecks: string[];
   prompts: { kind: "gen" | "edit"; prompt: string }[];
   editModels: string[];
   genModels: string[];
 }
 
-/** Scripted reviewer: per shot, a queue of reviews; anything else passes with 9. */
+/** Scripted reviewer: per shot (or "portrait:<id>" / "location:<id>"), a queue of reviews; anything else passes with 9. */
 export type ReviewScript = Record<string, { score: number; issues: string[]; fix?: string }[]>;
 
 export const SCORE = { prompt: "dark ambient, low strings, sparse piano, 70 bpm, rain texture, instrumental, no vocals, cinematic underscore", mood: "melancholic", bpm: 70 };
 
 export function fakeDeepInfra(opts: { imageDelayMs?: number; imageStatus?: number; rejectEditModel?: string; failEditOnce?: boolean; musicRejectsFullBody?: boolean; reviews?: ReviewScript; visionDown?: boolean } = {}) {
-  const calls: Calls = { chat: [], gen: 0, edit: 0, speech: 0, music: 0, musicBodies: [], vision: [], prompts: [], editModels: [], genModels: [] };
+  const calls: Calls = { chat: [], gen: 0, edit: 0, speech: 0, music: 0, musicBodies: [], vision: [], refChecks: [], prompts: [], editModels: [], genModels: [] };
   const queues: ReviewScript = JSON.parse(JSON.stringify(opts.reviews ?? {}));
   const imgA = png("#222222");
   const imgB = png("#bbbbbb");
@@ -97,6 +99,14 @@ export function fakeDeepInfra(opts: { imageDelayMs?: number; imageStatus?: numbe
       if (Array.isArray(body.messages[1]?.content)) {
         if (opts.visionDown) return json({ detail: "model not found" }, 404);
         const parts = body.messages[1].content as any[];
+        // cast / world references are checked too; tracked apart from the panel checks
+        const refCheck = String(parts.find((p) => p.type === "text")?.text ?? "").match(/REFERENCE CHECK (\w+) (\S+?):/);
+        if (refCheck) {
+          const key = `${refCheck[1]}:${refCheck[2]}`;
+          calls.refChecks.push(key);
+          const r = queues[key]?.shift() ?? { score: 9, issues: [] };
+          return json({ choices: [{ message: { content: JSON.stringify({ notes: "", fix: "", ...r }) } }] });
+        }
         const shot = String(parts.find((p) => p.type === "text")?.text ?? "").match(/SHOT (shot_\d+)/)?.[1] ?? "?";
         calls.vision.push({ shot, images: parts.filter((p) => p.type === "image_url").length, model: body.model });
         const r = queues[shot]?.shift() ?? { score: 9, issues: [] };

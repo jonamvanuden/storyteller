@@ -1,7 +1,7 @@
 import { promises as fs } from "node:fs";
 import { z } from "zod";
 import { thumbnailJpeg } from "../engine/ffmpeg.js";
-import { colorClause } from "../prompts.js";
+import { colorClause, ONE_IMAGE_FIX } from "../prompts.js";
 import { getArtStyle } from "../styles.js";
 import type { PanelMode } from "../prompts.js";
 import type { Shot } from "../types.js";
@@ -133,7 +133,7 @@ export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot): Promis
       break;
     }
     mode = nextMode(drawn.mode, r.issues, chars.length > 0);
-    fix = [r.fix, r.issues.includes("multi_panel") ? "Exactly ONE image, no panels, no borders, no page layout." : ""].filter(Boolean).join(" ");
+    fix = [r.fix, r.issues.includes("multi_panel") ? ONE_IMAGE_FIX : ""].filter(Boolean).join(" ");
     log(`  ↻ ${shot.id}: ${r.issues.join(", ") || "low score"} (score ${r.score}) → redrawing (${mode})`);
     if (r.notes) log(`     reviewer: ${r.notes.slice(0, 140)}`);
     if (fix) log(`     fix added to prompt: ${fix.slice(0, 140)}`);
