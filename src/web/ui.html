@@ -462,6 +462,10 @@ function tabBoard() {
       ${qs.belowStandard.length ? `<span class="muted">⚠ kept below standard: ${qs.belowStandard.map(esc).join(", ")}</span>` : ""}
       ${Object.keys(qs.reasons).length ? `<span class="muted">reasons: ${Object.entries(qs.reasons).map(([k, n]) => `${esc(k)} ${n}`).join(", ")}</span>` : ""}
     </div>` : "";
+  const now = currentStage(info);
+  const pending = !running ? "not drawn"
+    : now === "cast" || now === "world" ? `<span class="muted">waits for ${now === "cast" ? "the character portraits" : "the backgrounds"}</span>`
+    : '<span class="pulse">drawing…</span>';
   $("#tab").innerHTML = qaBar + `<div class="shots">${info.storyboard.shots.map((s) => {
     const img = fileUrl(`shots/${s.id}.png`), audio = fileUrl(`audio/${s.id}.wav`);
     const dur = info.timeline?.shots.find((t) => t.id === s.id)?.duration;
@@ -469,7 +473,7 @@ function tabBoard() {
     const qaTag = qa ? `<span class="qa ${qa.passed ? "" : "bad"}" title="${esc((qa.issues.join(", ") + " " + qa.notes).trim())}">${qa.passed ? "✓" : "⚠"} QA ${qa.score ?? "?"}/10${qa.attempts > 1 ? ` · ${qa.attempts} tries` : ""}</span>` : "";
     return `<div class="shot">
       <div class="img ${img ? "" : "none"}" ${img ? `style="background-image:url('${img}')" onclick="zoom('${img}')"` : ""}>
-        ${img ? "" : running ? '<span class="pulse">drawing…</span>' : "not drawn"}<span class="tag">${s.id.replace("shot_", "#")}${dur ? ` · ${dur.toFixed(1)}s` : ""}</span>${qaTag}</div>
+        ${img ? "" : pending}<span class="tag">${s.id.replace("shot_", "#")}${dur ? ` · ${dur.toFixed(1)}s` : ""}</span>${qaTag}</div>
       <div class="body">
         <div class="meta">${LOOP_ICON[s.loop] ? `<b style="color:var(--paper)">${LOOP_ICON[s.loop]}</b>${s.question ? ` <span title="${esc(s.question)}">${esc(s.question.slice(0, 48))}</span>` : ""}<br>` : ""}${esc(s.shotType)} · ${esc(s.camera)}${s.effects.length ? " · " + s.effects.join(", ") : ""}${s.transition === "fade" ? " · fade" : ""}${s.characters.length ? "<br>👤 " + s.characters.join(", ") : ""}</div>
         <div><label>Narration</label><textarea class="narr" id="n_${s.id}" placeholder="(silent beat)">${esc(s.narration)}</textarea></div>
@@ -486,14 +490,16 @@ function tabBoard() {
 function tabCast() {
   const info = state.info, st = info.style, bible = info.bible;
   if (!bible) { $("#tab").innerHTML = `<div class="empty">Not analysed yet.</div>`; return; }
+  const now = currentStage(info);
+  const placeholder = (drawing, ar) => `<div class="img none" style="aspect-ratio:${ar};display:flex;align-items:center;justify-content:center;color:var(--dim)">${drawing ? '<span class="pulse">drawing…</span>' : "not drawn yet"}</div>`;
   const chars = bible.characters.map((c) => {
     const img = fileUrl(`characters/${c.id}/master.png`);
-    return `<div class="card">${img ? `<img src="${img}" onclick="zoom('${img}')">` : `<div class="img none" style="aspect-ratio:1;display:flex;align-items:center;justify-content:center;color:var(--dim)">not cast</div>`}
+    return `<div class="card">${img ? `<img src="${img}" onclick="zoom('${img}')">` : placeholder(now === "cast", "1")}
       <div class="body"><b>${esc(c.name)}</b><p>${esc(c.role)}${c.age ? ` · ${esc(c.age)}` : ""}</p><p style="margin-top:6px">${esc(c.appearance)}${c.outfit ? `; ${esc(c.outfit)}` : ""}</p></div></div>`;
   }).join("");
   const locs = bible.locations.map((l) => {
     const img = fileUrl(`locations/${l.id}.png`);
-    return `<div class="card loc">${img ? `<img src="${img}" onclick="zoom('${img}')">` : ""}<div class="body"><b>${esc(l.name)}</b><p>${esc(l.description)}</p></div></div>`;
+    return `<div class="card loc">${img ? `<img src="${img}" onclick="zoom('${img}')">` : placeholder(now === "world", "var(--ar, 9 / 16)")}<div class="body"><b>${esc(l.name)}</b><p>${esc(l.description)}</p></div></div>`;
   }).join("");
   $("#tab").innerHTML = `
     ${st ? `<h2 style="margin-top:0">Art direction</h2><div class="style"><b>${esc(st.name)}</b> · ${esc(st.colorMode)}${st.accentColor ? ` (${esc(st.accentColor)})` : ""}<br>
