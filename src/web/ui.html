@@ -41,6 +41,7 @@
   .pitem .t { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .pitem .wt, .wtitle { font: 11px var(--mono); color: var(--dim); letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .wtitle { font-size: 12.5px; margin-bottom: 4px; }
+  .models { display: grid; gap: 3px; font-size: 13px; padding: 8px 0 2px; }
   .pitem .m { font-size: 11px; color: var(--dim); display: flex; gap: 8px; align-items: center; margin-top: 2px; }
   .bar { height: 3px; background: var(--line); margin-top: 6px; }
   .bar i { display: block; height: 100%; background: var(--red); }
@@ -189,7 +190,7 @@ function zoom(src) {
 async function health() {
   try {
     const h = await api("/api/health");
-    state.presets = h.quality || {};
+    state.models = h.models || {};
     state.depends = h.depends || {};
     state.artStyles = h.artStyles || [];
     state.runpod = h.runpod || { configured: false, default: false };
@@ -212,8 +213,6 @@ async function loadProjects() {
 
 function settingsForm(s = {}) {
   const aspect = s.width && s.height ? (s.width > s.height ? "landscape" : s.width === s.height ? "square" : "vertical") : "vertical";
-  const q = s.quality || "medium";
-  const qp = (k) => state.presets[k] || {};
   const opt = (v, cur, label) => `<option value="${v}" ${cur === v ? "selected" : ""}>${label}</option>`;
   const field = (label, control, help, extra = "") => `<div class="field" ${extra}><label>${label}</label>${control}${help ? `<div class="help">${help}</div>` : ""}</div>`;
   const toggle = (id, on, label, help, extra = "") => `<label class="toggle" ${extra}><input type="checkbox" id="${id}" ${on ? "checked" : ""}><span><b>${label}</b><em>${help}</em></span></label>`;
@@ -225,12 +224,11 @@ function settingsForm(s = {}) {
   </section>
 
   <section class="sect">
-    <h3><span>2</span> Look &amp; quality</h3>
+    <h3><span>2</span> Look</h3>
     ${field("Art style", `<select id="sArt" onchange="artChanged()">${(state.artStyles.length ? state.artStyles : [{ id: "manga", label: "Manga" }]).map((a) => opt(a.id, s.artStyle || "manga", esc(a.label))).join("")}</select>`,
       `<span id="artInfo"></span>`)}
     <div class="grid g2">
-      ${field("Quality", `<select id="sQuality" onchange="qualityChanged()">${["low", "medium", "high"].map((k) => opt(k, q, esc(qp(k).label || k))).join("")}</select>`,
-        `<span id="qualityInfo">Decides which AI models draw and direct the film. Higher = better and more consistent art, but costs more.</span>`)}
+      ${field("Models", modelsInfo(), "Every film uses the best models for each job.")}
       ${field("Format", `<select id="sAspect">${opt("vertical", aspect, "Vertical 1080×1920: Shorts, TikTok, Reels")}${opt("landscape", aspect, "Landscape 1920×1080: YouTube")}${opt("square", aspect, "Square 1080×1080: Instagram feed")}</select>`,
         "Shape of the video. Pick vertical for Shorts and TikTok.")}
     </div>
@@ -295,7 +293,7 @@ function settingsForm(s = {}) {
 
   <section class="sect">
     <h3><span>6</span> Quality control</h3>
-    ${toggle("sQa", !(s.qa === false || (s.qa === undefined && q === "low")), "AI art check + automatic redraw",
+    ${toggle("sQa", s.qa !== false, "AI art check + automatic redraw",
       "A vision AI checks every image. If one is in the wrong style, shows several panels, or draws a character wrong, it fixes the prompt and redraws. Costs a little more but catches off images like the odd old man.",
       `onchange="document.getElementById('sQa').dataset.touched=1"`)}
   </section>`;
@@ -314,13 +312,18 @@ function artChanged() {
 function engineChanged() {
   $("#steppedBox")?.classList.toggle("hidden", $("#sEngine")?.value !== "ffmpeg");
 }
-function qualityChanged() {
-  const k = $("#sQuality")?.value, p = state.presets[k];
-  const box = $("#qualityInfo"); if (!box || !p) return;
-  const short = (m) => (m || "").split("/").pop();
-  const what = { low: "Quick, cheap drafts to test a script. Art is rougher and less consistent.", medium: "Good art and consistent characters for most films.", high: "FLUX.2 Klein 4B for images and characters plus the strictest art check, for finished episodes." }[k] || "";
-  box.innerHTML = `${what} <b>${esc(p.estimate)}</b><br><span style="opacity:.75">Images ${esc(short(p.image))} · characters ${esc(short(p.edit))} · director ${esc(short(p.llm))} · art check ${p.qa ? esc(short(p.qa)) : "off"}</span>`;
-  const qa = $("#sQa"); if (qa && !qa.dataset.touched) qa.checked = !!p.qa;
+/** The models every film uses (no quality choice: always the best set). */
+function modelsInfo() {
+  const m = state.models || {};
+  const short = (x) => esc((x || "").split("/").pop());
+  const row = (k, v) => `<div><span class="muted">${k}</span> ${v}</div>`;
+  return `<div class="models">
+    ${row("Director", short(m.llm))}
+    ${row("Images &amp; characters", `${short(m.image)} <span class="muted">(on RunPod when ticked below, else DeepInfra)</span>`)}
+    ${row("Art check", `${short(m.qa)} <span class="muted">(falls back to ${short(m.qaFallback)})</span>`)}
+    ${row("Narrator", short(m.tts))}
+    ${row("Music", `${short(m.music)} <span class="muted">or your library</span>`)}
+  </div>`;
 }
 function musicModeChanged() {
   const m = $("#sMusic")?.value;
@@ -352,7 +355,6 @@ function readSettings() {
     engine: $("#sEngine").value,
     titleCard: $("#sTitle").checked,
     qa: $("#sQa").checked,
-    quality: $("#sQuality").value,
     imageProvider: $("#sRunpod")?.checked ? "local" : "deepinfra",
     imageFallbackMinutes: $("#sFallback") ? Number($("#sFallback").value) || 0 : undefined,
     musicMode: $("#sMusic").value,
@@ -387,7 +389,7 @@ function showNew() {
     const w = $("#nScript").value.split(/\s+/).filter(Boolean).length;
     $("#wordCount").textContent = w ? ` Your script: ${w} words ≈ ${Math.max(1, Math.round(w / 2.6))} s.` : "";
   });
-  musicModeChanged(); qualityChanged(); engineChanged(); artChanged();
+  musicModeChanged(); engineChanged(); artChanged();
 }
 async function createFilm(start) {
   try {
@@ -690,9 +692,9 @@ function tabSettings() {
     ${info.originalScript ? `<details><summary class="muted" style="cursor:pointer">Show original script</summary><pre class="log" style="white-space:pre-wrap;font-family:Georgia,serif;font-size:14px">${esc(info.originalScript)}</pre></details>` : ""}
     <div class="row"><button class="btn" onclick="saveScript()">Save script</button><span class="muted" style="font-size:12px">After changing the script, re-run from <b>analyze</b>.</span></div>
     <h2>Settings</h2><div class="form">${settingsForm(info.settings || {})}</div>
-    <div class="row"><button class="btn" onclick="saveSettings()">Save settings</button><span class="muted" style="font-size:12px">Look → re-run from style · voice/speed → from narrate · art style → re-run from style · quality/rewrite → re-run from analyze · pacing → from storyboard · format/renderer/captions/volume → re-render · camera &amp; FX → re-run from timeline · music choice → Resume.</span></div>
+    <div class="row"><button class="btn" onclick="saveSettings()">Save settings</button><span class="muted" style="font-size:12px">Look → re-run from style · voice/speed → from narrate · art style → re-run from style · rewrite → re-run from analyze · pacing → from storyboard · format/renderer/captions/volume → re-render · camera &amp; FX → re-run from timeline · music choice → Resume.</span></div>
   </div>`;
-  musicModeChanged(); qualityChanged(); engineChanged(); artChanged();
+  musicModeChanged(); engineChanged(); artChanged();
 }
 function tabLog() { $("#tab").innerHTML = `<pre class="log" id="log"></pre>`; renderLog(); const p = $("#log"); p.scrollTop = p.scrollHeight; }
 

@@ -39,7 +39,7 @@ interface Job {
   listeners: Set<http.ServerResponse>;
 }
 
-const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "quality", "pacing", "maxShots", "retentionRewrite", "artStyle", "imageProvider", "imageFallbackMinutes"] as const;
+const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "pacing", "maxShots", "retentionRewrite", "artStyle", "imageProvider", "imageFallbackMinutes"] as const;
 const MUSIC_KEYS = ["musicMode", "musicHint", "music"] as const;
 const AUDIO_EXT = [".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"];
 
@@ -84,7 +84,8 @@ export function createStudio(opts: StudioOptions) {
   };
 
   const production = (id: string) =>
-    new Production(projectDir(id), { ...opts.baseConfig }, opts.fetchImpl, (m) => emit(id, "log", m));
+    // the studio has no quality choice: every film uses the best model set (overrides an old film's saved quality)
+    new Production(projectDir(id), { quality: STUDIO_QUALITY, ...opts.baseConfig }, opts.fetchImpl, (m) => emit(id, "log", m));
 
   /** Runs one task per project in the background, streaming its log. */
   const start = (id: string, task: string, fn: (p: Production) => Promise<unknown>) => {
@@ -222,7 +223,11 @@ export function createStudio(opts: StudioOptions) {
         stages: STAGES,
         depends: DEPENDS_ON,
         artStyles: Object.values(ART_STYLES).map((a) => ({ id: a.id, label: a.label, description: a.description })),
-        quality: Object.fromEntries(Object.entries(QUALITY_PRESETS).map(([k, p]) => [k, { label: p.label, estimate: p.estimate, llm: p.llmModel, image: p.imageModel, edit: p.editModel, qa: p.qa ? p.qaModel : null }])),
+        // the models every studio film uses
+        models: (() => {
+          const c = loadConfig({ ...(opts.baseConfig ?? {}), quality: STUDIO_QUALITY });
+          return { llm: c.llmModel, image: QUALITY_PRESETS[STUDIO_QUALITY].imageModel, qa: c.qaModel, qaFallback: c.qaFallbackModel, tts: c.ttsModel, music: c.musicModel };
+        })(),
       });
 
     if (parts[1] === "projects" && parts.length === 2) {
@@ -422,7 +427,6 @@ function pickSettings(input: unknown): Partial<StorytellerConfig> {
   if (out.engine !== undefined && !["remotion", "ffmpeg"].includes(String(out.engine))) delete out.engine;
   if (out.titleCard !== undefined) out.titleCard = Boolean(out.titleCard);
   if (out.qa !== undefined) out.qa = Boolean(out.qa);
-  if (out.quality !== undefined && !["low", "medium", "high"].includes(String(out.quality))) delete out.quality;
   if (out.pacing !== undefined && !["slow", "normal", "fast"].includes(String(out.pacing))) delete out.pacing;
   if (out.maxShots !== undefined) out.maxShots = Math.max(3, Math.min(120, Number(out.maxShots) || 0)) || null;
   if (out.retentionRewrite !== undefined) out.retentionRewrite = Boolean(out.retentionRewrite);
@@ -511,6 +515,9 @@ async function workingTitle(p: Project, id: string): Promise<string> {
   const meta = p.has("meta.json") ? await p.readJson<{ workingTitle?: string }>("meta.json").catch(() => null) : null;
   return meta?.workingTitle?.trim() || id;
 }
+
+/** Studio films always use the best model set (no quality dropdown). */
+const STUDIO_QUALITY = "high" as const;
 
 function uniqueId(root: string, base: string) {
   let id = base;

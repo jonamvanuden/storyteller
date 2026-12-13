@@ -147,6 +147,9 @@ Every run prints a header (style, quality, models), then for each step what it's
 
 `--quality low|medium|high` (or the **Quality** switch in the studio, or `STORYTELLER_QUALITY` in `.env`) picks the model set:
 
+The studio has no quality choice: every studio film uses the **High** set below. The presets stay available on the CLI
+(`--quality`).
+
 | | Low: drafts | Medium: default | High: best consistency |
 |---|---|---|---|
 | Director (LLM) | Llama-3.3-70B-Turbo | Qwen3-235B-A22B-Instruct-2507 | DeepSeek-V3.1 |
