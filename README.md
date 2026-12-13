@@ -42,6 +42,14 @@ storyteller studio            # opens http://127.0.0.1:4321
 - **Film:** the finished video, with a download link, plus the score (prompt, player, *New score*). You can re-run from any stage or re-render only.
 - **Music:** AI score (with an optional style hint), upload your own track, or none, plus a volume slider. Redrawing shots keeps the score; only story or storyboard changes re-score.
 
+- **Status card:** always says where a film is: running (step, *panels 12/18*, timer, ⏳ GPU wait), stopped with a problem
+  (what happened in plain words, what is saved, and the buttons that fix it, e.g. *Keep waiting for a GPU* or
+  *Finish this film on DeepInfra*), stopped by you, paused, or ready.
+- **Controls:** *Continue* (picks up where it stopped, reusing everything finished), *Redo from <step>* (shows what it
+  keeps and what it redoes before you confirm), *Rebuild video only* (free, no AI calls), and *■ Stop* while running
+  (finishes the call in flight, keeps everything).
+- **🔔** in the header: a sound, plus a browser notification when the tab is in the background, when a film finishes or stops.
+
 Options: `--port`, `--host` (default 127.0.0.1), `--projects <dir>`, `--no-open`, or `STORYTELLER_PORT/HOST/PROJECTS` in `.env`.
 
 ## CLI
@@ -186,7 +194,10 @@ The URL and key only apply to films that use local/RunPod images, so DeepInfra f
 **Waiting for the GPU:** before drawing, storyteller checks the server's `/ping` (200 ready, 204 loading, no answer =
 no worker yet). While it waits, the log says so every 30 s and the studio shows a live badge, e.g.
 *⏳ Waiting for a GPU worker on RunPod (none free yet) · 2:15*, then *RunPod worker starting: loading the models*.
-It waits up to `STORYTELLER_IMAGE_WAIT_MINUTES` (60), then stops with a clear error so you can resume later. A single
+It waits up to `STORYTELLER_IMAGE_WAIT_MINUTES` (60), then stops with a clear error so you can resume later. Or let it
+fall back: with *If no RunPod GPU comes free after N min* (studio) / `STORYTELLER_IMAGE_FALLBACK_MINUTES`, a run that finds
+no GPU worker in time finishes its images on DeepInfra (`STORYTELLER_FALLBACK_IMAGE_MODEL`, default FLUX.2 Klein 4B);
+the film itself stays set to RunPod. A single
 image request that hangs is cut off after `STORYTELLER_IMAGE_TIMEOUT_S` (300) and retried. Servers without `/ping` are used directly.
 
 If a reference-guided edit fails (e.g. the model doesn't support `images/edits`), that panel falls back to

@@ -39,7 +39,7 @@ interface Job {
   listeners: Set<http.ServerResponse>;
 }
 
-const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "quality", "pacing", "maxShots", "retentionRewrite", "artStyle", "imageProvider"] as const;
+const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "quality", "pacing", "maxShots", "retentionRewrite", "artStyle", "imageProvider", "imageFallbackMinutes"] as const;
 const MUSIC_KEYS = ["musicMode", "musicHint", "music"] as const;
 const AUDIO_EXT = [".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"];
 
@@ -156,6 +156,7 @@ export function createStudio(opts: StudioOptions) {
         finishedAt: j.finishedAt,
         outcome: j.outcome,
         stopping: j.stopping,
+        fellBack: Boolean(j.prod?.fellBack),
         problem: j.error ? explainProblem(j.error, { imageProvider: prod.cfg.imageProvider }) : null,
       },
       imageProvider: prod.cfg.imageProvider,
@@ -404,6 +405,7 @@ function pickSettings(input: unknown): Partial<StorytellerConfig> {
   const out: Record<string, unknown> = {};
   for (const k of SETTING_KEYS) if (o[k] !== undefined && o[k] !== "" && o[k] !== null) out[k] = o[k];
   if (out.imageProvider !== undefined && out.imageProvider !== "local" && out.imageProvider !== "deepinfra") delete out.imageProvider;
+  if (out.imageFallbackMinutes !== undefined) out.imageFallbackMinutes = Math.max(0, Math.min(600, Number(out.imageFallbackMinutes) || 0));
   if (out.targetSeconds !== undefined) out.targetSeconds = Number(out.targetSeconds) || null;
   if (out.speechSpeed !== undefined) out.speechSpeed = Number(out.speechSpeed) || 1;
   if (out.width !== undefined) out.width = Number(out.width);

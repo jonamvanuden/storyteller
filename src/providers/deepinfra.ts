@@ -58,6 +58,8 @@ export interface ImageWait {
 
 export class DeepInfra {
   private fetch: FetchLike;
+  /** Called once when a run gives up on the image server and finishes its images on DeepInfra. */
+  onFallback: (minutes: number) => void = () => {};
   /** Called while image calls wait for the image server, and with null once it is ready. */
   onWait: (w: ImageWait | null) => void = () => {};
   private imageReadyAt = 0;
@@ -248,6 +250,17 @@ export class DeepInfra {
     return this.imageReadyWait;
   }
 
+  /** For the rest of this run, draw on DeepInfra (the film's own setting is not changed). */
+  private switchToCloud() {
+    const c = this.cfg;
+    c.imageProvider = "deepinfra";
+    c.imageBaseUrl = c.baseUrl;
+    c.imageApiKey = c.apiKey;
+    c.imageModel = c.fallbackImageModel;
+    c.editModel = c.fallbackImageModel;
+    this.imageSlots = new Semaphore(3);
+  }
+
   private async waitForImageServer(): Promise<void> {
     const since = Date.now();
     const deadline = since + this.cfg.imageWaitMinutes * 60_000;
@@ -279,6 +292,13 @@ export class DeepInfra {
         if (e instanceof DeepInfraError) throw e;
         detail = (e as Error).name === "TimeoutError" ? "no answer yet" : (e as Error).message.slice(0, 120);
       }
+      const fallback = this.cfg.imageFallbackMinutes;
+      if (fallback > 0 && state === "gpu" && Date.now() - since > fallback * 60_000) {
+        this.switchToCloud();
+        this.onWait(null);
+        this.onFallback(fallback);
+        return;
+      }
       if (Date.now() > deadline) {
         this.onWait(null);
         throw new Error(`image server not ready after ${this.cfg.imageWaitMinutes} min (${state === "gpu" ? "no GPU worker came up" : "worker still loading"}; last: ${detail}). Resume the film to try again.`);
@@ -290,8 +310,10 @@ export class DeepInfra {
   }
 
   /** Text-to-image. Returns PNG/JPEG bytes. */
-  async generateImage(prompt: string, size: string, model = this.cfg.imageModel, label = "image"): Promise<Buffer> {
+  async generateImage(prompt: string, size: string, modelOverride?: string, label = "image"): Promise<Buffer> {
     await this.ensureImageServer();
+    // resolved after the wait: a run that fell back to DeepInfra must use the DeepInfra model name
+    const model = modelOverride ?? this.cfg.imageModel;
     const t = this.imageTarget;
     return this.imageSlots.run(() =>
       this.timed("image", model, label, async () => {
@@ -307,8 +329,9 @@ export class DeepInfra {
   }
 
   /** Reference-guided generation: draws a new panel using `reference` for identity/style. */
-  async editImage(reference: Buffer, prompt: string, size: string, model = this.cfg.editModel, label = "edit"): Promise<Buffer> {
+  async editImage(reference: Buffer, prompt: string, size: string, modelOverride?: string, label = "edit"): Promise<Buffer> {
     await this.ensureImageServer();
+    const model = modelOverride ?? this.cfg.editModel;
     const t = this.imageTarget;
     try {
       return await this.imageSlots.run(() =>

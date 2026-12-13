@@ -136,7 +136,7 @@
 <div class="app">
   <header>
     <div class="brand"><b>STORY</b>TELLER <span>/ STUDIO</span></div>
-    <div class="key"><span class="dot" id="keyDot"></span><span id="keyText">checking key…</span></div>
+    <div class="key"><button class="btn ghost small" id="notifyBtn" onclick="toggleNotify()" title="Notify me (and play a sound) when a film finishes or stops">🔔</button><span class="dot" id="keyDot"></span><span id="keyText">checking key…</span></div>
   </header>
   <aside>
     <button class="btn primary new" onclick="showNew()">+ New film</button>
@@ -183,6 +183,7 @@ async function health() {
     state.depends = h.depends || {};
     state.artStyles = h.artStyles || [];
     state.runpod = h.runpod || { configured: false, default: false };
+    paintNotify();
     state.library = h.library || { count: 0, dir: "", default: false };
     $("#keyDot").className = "dot " + (h.key ? "ok" : "bad");
     $("#keyText").textContent = h.key ? "DeepInfra key loaded" : "No DEEPINFRA_API_KEY in .env";
@@ -227,6 +228,8 @@ function settingsForm(s = {}) {
       ${state.runpod.configured
         ? toggle("sRunpod", s.imageProvider ? s.imageProvider === "local" : state.runpod.default, "Use RunPod image gen",
             "Draw the panels on your own FLUX.2 Klein endpoint on RunPod instead of DeepInfra. Story, voice, music and the art check stay on DeepInfra.")
+          + field("If no RunPod GPU comes free", `<div class="row"><span>after</span><input type="number" id="sFallback" min="0" max="600" style="width:90px" value="${esc(s.imageFallbackMinutes ?? 0)}"><span>min, finish this film's images on DeepInfra</span></div>`,
+            "0 = keep waiting (up to 60 min). With e.g. 10, a film never waits longer than 10 minutes for a GPU: it switches to DeepInfra for that run (costs more per image) and you get a note in the log.")
         : toggle("sRunpod", false, "Use RunPod image gen",
             "Set STORYTELLER_IMAGE_URL (your RunPod endpoint) and STORYTELLER_IMAGE_KEY (your RunPod API key) in .env and restart the studio to use this.", `style="opacity:.55;pointer-events:none"`)}
     </div>
@@ -341,6 +344,7 @@ function readSettings() {
     qa: $("#sQa").checked,
     quality: $("#sQuality").value,
     imageProvider: $("#sRunpod")?.checked ? "local" : "deepinfra",
+    imageFallbackMinutes: $("#sFallback") ? Number($("#sFallback").value) || 0 : undefined,
     musicMode: $("#sMusic").value,
     musicHint: $("#sMusicHint").value.trim(),
     musicVolume: Number($("#sMusicVol").value),
@@ -402,9 +406,42 @@ function openStream(id) {
   const es = new EventSource(`/api/projects/${id}/events`);
   es.addEventListener("hello", (e) => { const d = JSON.parse(e.data); state.logs = d.logs; renderLog(); });
   es.addEventListener("log", (e) => { state.logs.push(JSON.parse(e.data)); renderLog(); });
-  es.addEventListener("state", (e) => { const d = JSON.parse(e.data); if (!d.running) toast(d.error ? `✗ ${d.error}` : `✓ ${d.task} finished`); refresh(); });
+  es.addEventListener("state", async (e) => {
+    const d = JSON.parse(e.data);
+    if (d.running) return refresh();
+    await refresh();
+    const j = state.info?.job, title = state.info?.bible?.title ?? state.current;
+    const msg = j?.outcome === "failed" ? `✗ ${j.problem?.title ?? d.error}` : j?.outcome === "stopped" ? "■ stopped" : `✓ ${d.task} finished`;
+    toast(msg);
+    notify(title, msg, j?.outcome !== "finished");
+  });
   state.es = es;
 }
+/** Browser notification + a short sound when a film finishes or stops (toggle with 🔔, remembered in this browser). */
+function notifyOn() { try { return localStorage.getItem("st-notify") !== "off"; } catch { return true; } }
+function paintNotify() { const b = $("#notifyBtn"); if (b) { b.textContent = notifyOn() ? "🔔" : "🔕"; b.style.opacity = notifyOn() ? 1 : .5; } }
+function toggleNotify() {
+  const on = !notifyOn();
+  try { localStorage.setItem("st-notify", on ? "on" : "off"); } catch {}
+  if (on && "Notification" in window && Notification.permission === "default") Notification.requestPermission();
+  paintNotify(); toast(on ? "I'll notify you when a film finishes or stops" : "Notifications off");
+}
+function askNotifyPermission() {
+  if (notifyOn() && "Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(() => {});
+}
+function notify(title, body, problem) {
+  if (!notifyOn()) return;
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const tones = problem ? [440, 330] : [523, 659, 784];
+    tones.forEach((f, i) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.value = f; g.gain.value = 0.06;
+      o.connect(g); g.connect(ctx.destination); o.start(ctx.currentTime + i * 0.14); o.stop(ctx.currentTime + i * 0.14 + 0.12); });
+  } catch {}
+  if (document.hidden && "Notification" in window && Notification.permission === "granted") {
+    try { new Notification(`Storyteller · ${title}`, { body }); } catch {}
+  }
+}
+
 function closeStream() { state.es?.close(); state.es = null; clearTimeout(state.poll); }
 function renderLog() {
   const pre = $("#log"); if (!pre) return;
@@ -431,7 +468,7 @@ function statusCard(info, now) {
   const count = stage?.count ? ` · ${stage.count.done}/${stage.count.total}` : "";
   if (j.running) {
     return `<div class="statuscard run"><div class="sc-main"><span class="pulse">●</span> <b>${esc(DOING[now] || j.task)}${count}</b>
-      ${j.startedAt ? `<span class="muted">· running <b data-since="${j.startedAt}">${clock(Date.now() - j.startedAt)}</b></span>` : ""}${waitBadge(j.wait)}</div>
+      ${j.startedAt ? `<span class="muted">· running <b data-since="${j.startedAt}">${clock(Date.now() - j.startedAt)}</b></span>` : ""}${waitBadge(j.wait)}${j.fellBack ? ` <span class="waitbadge">↪ no RunPod GPU: finishing images on DeepInfra</span>` : ""}</div>
       <button class="btn small" ${j.stopping ? "disabled" : ""} onclick="stopRun()">${j.stopping ? "Stopping…" : "■ Stop"}</button></div>`;
   }
   const saved = savedSummary(info);
@@ -628,6 +665,7 @@ function tabSettings() {
 function tabLog() { $("#tab").innerHTML = `<pre class="log" id="log"></pre>`; renderLog(); const p = $("#log"); p.scrollTop = p.scrollHeight; }
 
 async function run(from) {
+  askNotifyPermission();
   try { await api(`/api/projects/${state.current}/run`, { method: "POST", body: from ? { from } : {} }); state.tab = state.tab === "film" ? "log" : state.tab; await refresh(); }
   catch (e) { toast(e.message); }
 }

@@ -18,6 +18,10 @@ export interface StorytellerConfig {
   imageApiKey: string;
   /** Local/RunPod: how long to wait for the image server (e.g. for a free GPU) before giving up. */
   imageWaitMinutes: number;
+  /** Local/RunPod: if no GPU worker comes up within this many minutes, the run finishes its images on DeepInfra (0 = keep waiting). */
+  imageFallbackMinutes: number;
+  /** DeepInfra model used for that fallback (text-to-image and reference edits). */
+  fallbackImageModel: string;
   /** Local/RunPod: how often to check while waiting. */
   imageWaitPollMs: number;
   /** Local/RunPod: one image request may take at most this long before it is retried. */
@@ -173,6 +177,8 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     imageApiKey: local ? e("STORYTELLER_IMAGE_KEY") ?? "" : apiKey,
     imageConcurrency: Number(e("STORYTELLER_IMAGE_CONCURRENCY") ?? (local ? 1 : 3)),
     imageWaitMinutes: Number(e("STORYTELLER_IMAGE_WAIT_MINUTES") ?? 60),
+    imageFallbackMinutes: Number(e("STORYTELLER_IMAGE_FALLBACK_MINUTES") ?? 0),
+    fallbackImageModel: e("STORYTELLER_FALLBACK_IMAGE_MODEL") ?? "black-forest-labs/FLUX-2-klein-4b",
     imageWaitPollMs: Number(e("STORYTELLER_IMAGE_WAIT_POLL_MS") ?? 5000),
     imageTimeoutMs: Number(e("STORYTELLER_IMAGE_TIMEOUT_S") ?? 300) * 1000,
     ttsModel: e("STORYTELLER_TTS_MODEL") ?? "hexgrad/Kokoro-82M",

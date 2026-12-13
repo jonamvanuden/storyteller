@@ -173,6 +173,11 @@ export class Production {
       this._di = new DeepInfra(this.cfg, this.fetchImpl);
       this._di.onEvent = (e) => this.onCall(e);
       this._di.onWait = (w) => this.onImageWait(w);
+      this._di.onFallback = (min) => {
+        this.fellBack = true;
+        this.log(`  ↪ no RunPod GPU after ${min} min: this run finishes its images on DeepInfra (${shortModel(this.cfg.imageModel)}); the film stays set to RunPod`);
+        this.onStatus(null);
+      };
     }
     return this._di;
   }
@@ -180,6 +185,8 @@ export class Production {
   /** The stage that is running now (studio status card); null when the run ends. */
   onStage: (s: Stage | null) => void = () => {};
   private stopRequested = false;
+  /** This run switched its images to DeepInfra because no RunPod GPU came up. */
+  fellBack = false;
 
   /** Stop cleanly: the call in flight finishes, nothing new starts, everything finished stays saved. */
   stop() {
