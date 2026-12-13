@@ -26,7 +26,7 @@ interface Job {
   listeners: Set<http.ServerResponse>;
 }
 
-const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "quality", "pacing", "maxShots", "retentionRewrite", "artStyle"] as const;
+const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "quality", "pacing", "maxShots", "retentionRewrite", "artStyle", "imageProvider"] as const;
 const MUSIC_KEYS = ["musicMode", "musicHint", "music"] as const;
 const AUDIO_EXT = [".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"];
 
@@ -165,6 +165,8 @@ export function createStudio(opts: StudioOptions) {
       return json(res, {
         ok: true,
         key: Boolean(process.env.DEEPINFRA_API_KEY || process.env.DEEPINFRA_TOKEN),
+        // "Use RunPod image gen": your own Klein endpoint (STORYTELLER_IMAGE_URL / STORYTELLER_IMAGE_KEY in .env)
+        runpod: { configured: Boolean(process.env.STORYTELLER_IMAGE_URL), default: process.env.STORYTELLER_IMAGE_PROVIDER === "local" },
         stages: STAGES,
         artStyles: Object.values(ART_STYLES).map((a) => ({ id: a.id, label: a.label, description: a.description })),
         quality: Object.fromEntries(Object.entries(QUALITY_PRESETS).map(([k, p]) => [k, { label: p.label, estimate: p.estimate, llm: p.llmModel, image: p.imageModel, edit: p.editModel, qa: p.qa ? p.qaModel : null }])),
@@ -345,6 +347,7 @@ function pickSettings(input: unknown): Partial<StorytellerConfig> {
   const o = (input ?? {}) as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const k of SETTING_KEYS) if (o[k] !== undefined && o[k] !== "" && o[k] !== null) out[k] = o[k];
+  if (out.imageProvider !== undefined && out.imageProvider !== "local" && out.imageProvider !== "deepinfra") delete out.imageProvider;
   if (out.targetSeconds !== undefined) out.targetSeconds = Number(out.targetSeconds) || null;
   if (out.speechSpeed !== undefined) out.speechSpeed = Number(out.speechSpeed) || 1;
   if (out.width !== undefined) out.width = Number(out.width);

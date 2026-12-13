@@ -151,6 +151,12 @@ and `POST /v1/images/edits` (multipart with an `image` reference) for character-
 Image calls are queued one at a time (`STORYTELLER_IMAGE_CONCURRENCY=1`) so a single GPU isn't flooded; the rest of
 the pipeline still runs in parallel. Set `STORYTELLER_EDIT_FALLBACK_MODEL` to let a failed local edit retry on DeepInfra.
 
+**RunPod:** the [serverless_klein4b](https://github.com/jonamvanuden/serverless_klein4b) worker speaks this API, so a RunPod
+endpoint works as the image server: put `STORYTELLER_IMAGE_URL=https://<ENDPOINT_ID>.api.runpod.ai` and
+`STORYTELLER_IMAGE_KEY=<RunPod API key>` in `.env`. In the studio, **Use RunPod image gen** (under *Look & quality*) then
+switches it per film; it starts ticked when `STORYTELLER_IMAGE_PROVIDER=local`, and is greyed out until a URL is set.
+The URL and key only apply to films that use local/RunPod images, so DeepInfra films stay on DeepInfra.
+
 If a reference-guided edit fails (e.g. the model doesn't support `images/edits`), that panel falls back to
 text-to-image with the character's written description, and a warning is logged.
 

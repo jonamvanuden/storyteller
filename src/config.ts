@@ -156,8 +156,10 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     // Local stays fully local unless a (DeepInfra) fallback is set explicitly.
     editFallbackModel: env.STORYTELLER_EDIT_FALLBACK_MODEL ?? (local ? "" : preset.editFallbackModel),
     imageProvider,
-    imageBaseUrl: e("STORYTELLER_IMAGE_URL") ?? (local ? "http://127.0.0.1:8000" : baseUrl),
-    imageApiKey: e("STORYTELLER_IMAGE_KEY") ?? (local ? "" : apiKey),
+    // The image server URL/key only apply to the local/RunPod provider, so a project set to DeepInfra
+    // really draws on DeepInfra even when .env also holds a RunPod URL.
+    imageBaseUrl: local ? e("STORYTELLER_IMAGE_URL") ?? "http://127.0.0.1:8000" : baseUrl,
+    imageApiKey: local ? e("STORYTELLER_IMAGE_KEY") ?? "" : apiKey,
     imageConcurrency: Number(e("STORYTELLER_IMAGE_CONCURRENCY") ?? (local ? 1 : 3)),
     ttsModel: e("STORYTELLER_TTS_MODEL") ?? "hexgrad/Kokoro-82M",
     voice: e("STORYTELLER_VOICE") ?? "auto",
@@ -190,6 +192,8 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     ...o,
   };
   cfg.quality = quality;
+  // DeepInfra images use the DeepInfra key, also when it was passed in code rather than via env
+  if (!local && o.imageApiKey === undefined) cfg.imageApiKey = cfg.apiKey;
   return cfg;
 }
 

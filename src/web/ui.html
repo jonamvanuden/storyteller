@@ -135,7 +135,7 @@
 const STAGES = ["analyze","style","cast","world","storyboard","panels","narrate","timeline","music","render"];
 const LOOP_ICON = { hook: "🪝 HOOK", open: "❓ OPEN", closeOpen: "↻ CLOSE + OPEN", close: "✔ CLOSE", cliffhanger: "⏸ CLIFFHANGER", beat: "" };
 const VOICES = [["auto","Auto (from story)"],["am_michael","Michael — US male"],["am_adam","Adam — US male"],["bm_george","George — UK male"],["af_heart","Heart — US female"],["af_bella","Bella — US female"],["bf_emma","Emma — UK female"]];
-let state = { current: null, info: null, tab: "storyboard", es: null, logs: [], poll: null, presets: {}, artStyles: [] };
+let state = { current: null, info: null, tab: "storyboard", es: null, logs: [], poll: null, presets: {}, artStyles: [], runpod: { configured: false, default: false } };
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -164,6 +164,7 @@ async function health() {
     const h = await api("/api/health");
     state.presets = h.quality || {};
     state.artStyles = h.artStyles || [];
+    state.runpod = h.runpod || { configured: false, default: false };
     $("#keyDot").className = "dot " + (h.key ? "ok" : "bad");
     $("#keyText").textContent = h.key ? "DeepInfra key loaded" : "No DEEPINFRA_API_KEY in .env";
   } catch { $("#keyText").textContent = "server offline"; }
@@ -202,6 +203,13 @@ function settingsForm(s = {}) {
         `<span id="qualityInfo">Decides which AI models draw and direct the film. Higher = better and more consistent art, but costs more.</span>`)}
       ${field("Format", `<select id="sAspect">${opt("vertical", aspect, "Vertical 1080×1920: Shorts, TikTok, Reels")}${opt("landscape", aspect, "Landscape 1920×1080: YouTube")}${opt("square", aspect, "Square 1080×1080: Instagram feed")}</select>`,
         "Shape of the video. Pick vertical for Shorts and TikTok.")}
+    </div>
+    <div class="toggles">
+      ${state.runpod.configured
+        ? toggle("sRunpod", s.imageProvider ? s.imageProvider === "local" : state.runpod.default, "Use RunPod image gen",
+            "Draw the panels on your own FLUX.2 Klein endpoint on RunPod instead of DeepInfra. Story, voice, music and the art check stay on DeepInfra.")
+        : toggle("sRunpod", false, "Use RunPod image gen",
+            "Set STORYTELLER_IMAGE_URL (your RunPod endpoint) and STORYTELLER_IMAGE_KEY (your RunPod API key) in .env and restart the studio to use this.", `style="opacity:.55;pointer-events:none"`)}
     </div>
     ${field(`Style details <i id="styleOpt">optional</i>`, `<input type="text" id="sStyle" placeholder="e.g. black and white with red accents" value="${esc(s.styleHint)}">`,
       `<span id="styleHelp">Fine-tune the chosen style (colours, mood, era). Leave empty and the AI art director decides within the style.</span>`)}
@@ -313,6 +321,7 @@ function readSettings() {
     titleCard: $("#sTitle").checked,
     qa: $("#sQa").checked,
     quality: $("#sQuality").value,
+    imageProvider: $("#sRunpod")?.checked ? "local" : "deepinfra",
     musicMode: $("#sMusic").value,
     musicHint: $("#sMusicHint").value.trim(),
     musicVolume: Number($("#sMusicVol").value),
