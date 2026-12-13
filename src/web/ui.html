@@ -573,7 +573,7 @@ function render() {
   const w = info.settings?.width ?? 1080, h = info.settings?.height ?? 1920;
   document.documentElement.style.setProperty("--ar", `${w} / ${h}`);
   const title = info.bible?.title ?? info.id;
-  const tabs = [["film", "Film"], ["storyboard", `Storyboard${info.storyboard ? ` (${info.storyboard.shots.length})` : ""}`], ["cast", "Cast & World"], ["settings", "Script & Settings"], ["log", "Log"]];
+  const tabs = [["log", "Log"], ["settings", "Script & Settings"], ["cast", "Cast & World"], ["storyboard", `Storyboard${info.storyboard ? ` (${info.storyboard.shots.length})` : ""}`], ["film", "Film"]];
   $("#main").innerHTML = `
     <h1>${esc(title)}</h1>
     <p class="logline">${esc(info.bible?.logline || (info.bible ? info.bible.genre : "Not analysed yet."))}</p>
