@@ -19,8 +19,8 @@ Usage
   storyteller render <project>                                   re-render from timeline.json (no API calls)
   storyteller status <project>
 
-Batch: 100 shorts in one go (ideas → you pick → scripts → storyboards → images → voices → music → MP4s)
-  storyteller batch new "<name>" [--ideas 100] [--preset <style-preset>] [--speed 1.3] [--local-images]
+Batch: many shorts in one go (ideas → you pick → scripts → storyboards → images → voices → music → MP4s)
+  storyteller batch new "<name>" [--size 100] [--preset <style-preset>] [--speed 1.3] [--local-images]
   storyteller batch ideas <batch>                 list the ideas (brainstorms them first if there are none)
   storyteller batch pick <batch> i001,i004,...    the ideas you like (or "all")
   storyteller batch run <batch>                   run every phase over every picked idea (resumable)
@@ -116,6 +116,7 @@ async function main() {
       host: { type: "string" },
       projects: { type: "string" },
       "no-open": { type: "boolean" },
+      size: { type: "string" },
       ideas: { type: "string" },
       preset: { type: "string" },
       help: { type: "boolean", short: "h" },
@@ -217,7 +218,7 @@ async function batchCmd(sub: string | undefined, id: string | undefined, arg: st
         ...(v.speed ? { speechSpeed: Number(v.speed) } : {}),
         ...(v["local-images"] ? { imageProvider: "local" as const } : {}),
       };
-      const b = await store.create(id ?? "batch", settings, Number(v.ideas ?? 100));
+      const b = await store.create(id ?? "batch", settings, Math.max(1, Math.min(300, Number(v.size ?? v.ideas ?? 100) || 100)));
       console.log(`batch ${b.id} created: next, storyteller batch ideas ${b.id}`);
       return;
     }

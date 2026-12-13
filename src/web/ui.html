@@ -177,7 +177,7 @@
   <aside>
     <button class="btn primary new" onclick="showNew()">+ New film</button>
     <button class="btn new" onclick="showStyles()">🎨 Styles</button>
-    <button class="btn new" onclick="showBatches()">📦 Batch: 100 shorts</button>
+    <button class="btn new" onclick="showBatches()">📦 Batch</button>
     <div class="plist" id="plist"></div>
   </aside>
   <main id="main"></main>
@@ -473,13 +473,13 @@ async function showBatches() {
   const presets = state.stylePresets || [];
   $("#main").innerHTML = `
     <h1>Batch</h1>
-    <p class="logline">Storyteller brainstorms hooks, you tick the ones you like, then it makes them all phase by phase: every script, then every storyboard (first screen first), then every image on your PC, then every voice, every score, and the MP4s. Stop any time: it continues where it stopped.</p>
+    <p class="logline">Set the batch size, and storyteller brainstorms that many hooks; you tick the ones you like, then it makes them all phase by phase: every script, then every storyboard (first screen first), then every image on your PC, then every voice, every score, and the MP4s. Stop any time: it continues where it stopped.</p>
     <div class="form">
       <section class="sect">
         <h3><span>+</span> New batch</h3>
+        <div class="field"><label>1 · Batch size</label><div class="row"><input type="number" id="bCount" value="100" min="1" max="300" style="max-width:120px"><span class="muted" style="font-size:12px">hooks to brainstorm (1–300). You tick the ones to make, so the batch makes this many shorts or fewer.</span></div></div>
         <div class="grid g2">
           <div class="field"><label>Name</label><input type="text" id="bName" placeholder="e.g. December horror run"></div>
-          <div class="field"><label>Ideas to brainstorm</label><input type="number" id="bCount" value="100" min="10" max="300"></div>
           <div class="field"><label>Style preset</label><select id="bPreset">${presets.length ? presets.map((p) => `<option value="${p.id}">🔒 ${esc(p.name)}</option>`).join("") : '<option value="">No approved style yet: make one on the Styles page</option>'}</select></div>
           <div class="field"><label>Narration speed</label><input type="number" id="bSpeed" value="1.2" min="0.7" max="2" step="0.1"></div>
           <div class="field"><label>Music</label><select id="bMusic"><option value="ai">New AI score per short</option><option value="library">From my music library</option><option value="none">No music</option></select></div>

@@ -267,9 +267,9 @@ parallax layers, continuity QA pass (vision model rejects off-model panels), sel
 
 The **🎨 Styles** page fixes a look for good. Describe the look, storyteller draws 6 samples on your image server, you pick the 3 that are exactly right and approve them. Those 3 images are frozen. Every film made in that preset (pick it under *Look → Style preset*) draws every portrait, background and panel from the 3 images, plus the character or the location as the 4th reference (the location for wide and establishing shots). The art check compares each panel against the style images. Presets live in `style-presets/` (`STORYTELLER_STYLE_PRESETS`), and each film keeps its own copy in `style-refs/`.
 
-## Batch: 100 shorts in one go (storyteller-short)
+## Batch: many shorts in one go (storyteller-short)
 
-Open **📦 Batch** in the studio (or use `storyteller batch …`). Storyteller brainstorms hooks (questions, statements and story openings, spread across proven genres), and you tick the ones you like. After that it runs without stopping for your approval:
+Open **📦 Batch** in the studio (or use `storyteller batch new "<name>" --size 40`). Step one is the batch size (1–300, default 100): storyteller brainstorms that many hooks (questions, statements and story openings, spread across proven genres), and you tick the ones you like. After that it runs without stopping for your approval:
 
 | phase | what | uses |
 |---|---|---|
