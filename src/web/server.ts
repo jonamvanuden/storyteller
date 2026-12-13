@@ -1,3 +1,5 @@
+import { loadConfig } from "../config.js";
+import { MusicLibrary } from "../music-library.js";
 import http from "node:http";
 import { createReadStream, existsSync, promises as fs, statSync } from "node:fs";
 import path from "node:path";
@@ -167,6 +169,11 @@ export function createStudio(opts: StudioOptions) {
         key: Boolean(process.env.DEEPINFRA_API_KEY || process.env.DEEPINFRA_TOKEN),
         // "Use RunPod image gen": your own Klein endpoint (STORYTELLER_IMAGE_URL / STORYTELLER_IMAGE_KEY in .env)
         runpod: { configured: Boolean(process.env.STORYTELLER_IMAGE_URL), default: process.env.STORYTELLER_IMAGE_PROVIDER === "local" },
+        library: await (async () => {
+          const c = loadConfig(opts.baseConfig ?? {});
+          const tracks = await new MusicLibrary(c.musicLibrary).list();
+          return { dir: c.musicLibrary, count: tracks.length, default: c.musicMode === "library" };
+        })(),
         stages: STAGES,
         artStyles: Object.values(ART_STYLES).map((a) => ({ id: a.id, label: a.label, description: a.description })),
         quality: Object.fromEntries(Object.entries(QUALITY_PRESETS).map(([k, p]) => [k, { label: p.label, estimate: p.estimate, llm: p.llmModel, image: p.imageModel, edit: p.editModel, qa: p.qa ? p.qaModel : null }])),
@@ -353,7 +360,7 @@ function pickSettings(input: unknown): Partial<StorytellerConfig> {
   if (out.width !== undefined) out.width = Number(out.width);
   if (out.height !== undefined) out.height = Number(out.height);
   if (out.musicVolume !== undefined) out.musicVolume = Math.min(1, Math.max(0, Number(out.musicVolume) || 0));
-  if (out.musicMode !== undefined && !["ai", "file", "none"].includes(String(out.musicMode))) delete out.musicMode;
+  if (out.musicMode !== undefined && !["ai", "file", "none", "library"].includes(String(out.musicMode))) delete out.musicMode;
   if (out.engine !== undefined && !["remotion", "ffmpeg"].includes(String(out.engine))) delete out.engine;
   if (out.titleCard !== undefined) out.titleCard = Boolean(out.titleCard);
   if (out.qa !== undefined) out.qa = Boolean(out.qa);

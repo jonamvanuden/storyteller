@@ -135,7 +135,7 @@
 const STAGES = ["analyze","style","storyboard","cast","world","panels","narrate","timeline","music","render"];
 const LOOP_ICON = { hook: "🪝 HOOK", open: "❓ OPEN", closeOpen: "↻ CLOSE + OPEN", close: "✔ CLOSE", cliffhanger: "⏸ CLIFFHANGER", beat: "" };
 const VOICES = [["auto","Auto (from story)"],["am_michael","Michael — US male"],["am_adam","Adam — US male"],["bm_george","George — UK male"],["af_heart","Heart — US female"],["af_bella","Bella — US female"],["bf_emma","Emma — UK female"]];
-let state = { current: null, info: null, tab: "storyboard", es: null, logs: [], poll: null, presets: {}, artStyles: [], runpod: { configured: false, default: false } };
+let state = { current: null, info: null, tab: "storyboard", es: null, logs: [], poll: null, presets: {}, artStyles: [], runpod: { configured: false, default: false }, library: { count: 0, dir: "", default: false } };
 
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -165,6 +165,7 @@ async function health() {
     state.presets = h.quality || {};
     state.artStyles = h.artStyles || [];
     state.runpod = h.runpod || { configured: false, default: false };
+    state.library = h.library || { count: 0, dir: "", default: false };
     $("#keyDot").className = "dot " + (h.key ? "ok" : "bad");
     $("#keyText").textContent = h.key ? "DeepInfra key loaded" : "No DEEPINFRA_API_KEY in .env";
   } catch { $("#keyText").textContent = "server offline"; }
@@ -249,8 +250,8 @@ function settingsForm(s = {}) {
   <section class="sect">
     <h3><span>5</span> Music</h3>
     <div class="grid g2">
-      ${field("Background music", `<select id="sMusic" onchange="musicModeChanged()">${opt("ai", s.musicMode || "ai", "AI score: composed for this film")}${opt("file", s.musicMode || "ai", "My own track")}${opt("none", s.musicMode || "ai", "No music")}</select>`,
-        "The music automatically gets quieter while the narrator speaks.")}
+      ${field("Background music", `<select id="sMusic" onchange="musicModeChanged()">${opt("ai", s.musicMode || (state.library.default ? "library" : "ai"), "AI score: composed for this film")}${opt("library", s.musicMode || (state.library.default ? "library" : "ai"), `From my music library (${state.library.count} track${state.library.count === 1 ? "" : "s"}): AI picks the best fit`)}${opt("file", s.musicMode || (state.library.default ? "library" : "ai"), "My own track")}${opt("none", s.musicMode || (state.library.default ? "library" : "ai"), "No music")}</select>`,
+        `The music automatically gets quieter while the narrator speaks. <b>Library</b> costs nothing per film: build it with <code>storyteller music add</code>; every new AI score is added to it too.${state.library.count ? "" : " (Library is empty: the film then makes an AI score and saves it there.)"}`)}
       ${field(`Volume <span id="volVal">${Math.round((s.musicVolume ?? 0.35) * 100)}%</span>`,
         `<input type="range" id="sMusicVol" min="0" max="1" step="0.05" value="${esc(s.musicVolume ?? 0.35)}" oninput="$('#volVal').textContent=Math.round(this.value*100)+'%'">`,
         "How loud the music is between narration lines.")}
@@ -435,13 +436,13 @@ function musicPanel() {
   const info = state.info, m = info.music, mode = info.settings?.musicMode || "ai";
   const running = info.job.running;
   const track = m?.file && !m.file.match(/^([A-Za-z]:|\/)/) ? fileUrl(m.file) : null;
-  const label = mode === "none" ? "No music" : mode === "file" ? "Your track" : "AI score";
+  const label = mode === "none" ? "No music" : mode === "file" ? "Your track" : mode === "library" ? `From your library: ${info.music?.track?.title ?? ""}` : "AI score";
   return `<h2>Music</h2><div class="style">
     <b>${label}</b>${m?.mood ? ` · <span class="muted">${esc(m.mood)}</span>` : ""}
     ${m?.prompt ? `<code>${esc(m.prompt)}</code>` : !m && mode !== "none" ? `<div class="muted" style="margin-top:6px">Generated after the timeline step.</div>` : ""}
     ${track ? `<audio controls preload="none" src="${track}" style="width:100%;margin-top:10px"></audio>` : ""}
     <div class="row" style="margin-top:10px">
-      ${mode === "ai" ? `<button class="btn small" ${running || !info.timeline ? "disabled" : ""} onclick="run('music')">New score</button>` : ""}
+      ${mode === "ai" || mode === "library" ? `<button class="btn small" ${running || !info.timeline ? "disabled" : ""} onclick="run('music')">New score</button>` : ""}
       <button class="btn small ghost" onclick="state.tab='settings';render()">Change music…</button>
     </div></div>`;
 }

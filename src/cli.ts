@@ -19,6 +19,15 @@ Usage
   storyteller render <project>                                   re-render from timeline.json (no API calls)
   storyteller status <project>
 
+Music library (build once, every film picks from it: no new AI score per film)
+  storyteller music list
+  storyteller music add "<label>" [--hint "<description>"] [--tags a,b] [--mood m] [--seconds 180] [--prompt "<exact ACE-Step tags>"]
+  storyteller music import <file> [--title "..."] [--tags a,b] [--mood m]
+  storyteller music label <id> [--title "..."] [--tags a,b] [--mood m]
+  storyteller music remove <id>
+  Films use it with --library-music, STORYTELLER_MUSIC_MODE=library, or "From my music library" in the studio.
+  Every new AI score is also saved to the library automatically (STORYTELLER_SAVE_SCORES=0 to turn off).
+
 Stages: ${STAGES.join(" → ")}
 
 Options
@@ -28,6 +37,7 @@ Options
   --music <file>           use your own background track instead of the AI score
   --music-hint "<style>"   steer the AI score, e.g. "lo-fi piano" or "taiko drums and dark synths"
   --no-music               no background music
+  --library-music          pick a track from your music library instead of making a new score
   --music-volume <0-1>     default 0.35
   --voice <id>             Kokoro voice (am_michael, af_heart, bm_george, ...); default auto
   --speed <n>              narration speed, default 1
@@ -64,6 +74,12 @@ async function main() {
       "music-volume": { type: "string" },
       "music-hint": { type: "string" },
       "no-music": { type: "boolean" },
+      "library-music": { type: "boolean" },
+      hint: { type: "string" },
+      tags: { type: "string" },
+      mood: { type: "string" },
+      title: { type: "string" },
+      prompt: { type: "string" },
       voice: { type: "string" },
       speed: { type: "string" },
       landscape: { type: "boolean" },
@@ -96,6 +112,7 @@ async function main() {
   });
   const [cmd, target, extra] = positionals;
   if (cmd === "studio") return studio(v);
+  if (cmd === "music") return music(target, extra, v);
   if (v.help || !cmd || !target) {
     console.log(HELP);
     process.exit(cmd ? 1 : 0);
@@ -110,7 +127,7 @@ async function main() {
     music: v.music ? path.resolve(v.music) : undefined,
     musicVolume: num(v["music-volume"]),
     musicHint: v["music-hint"],
-    musicMode: v["no-music"] ? "none" : v.music ? "file" : undefined,
+    musicMode: v["no-music"] ? "none" : v.music ? "file" : v["library-music"] ? "library" : undefined,
     voice: v.voice,
     speechSpeed: num(v.speed),
     targetSeconds: num(v.seconds) ?? null,
@@ -171,6 +188,57 @@ async function main() {
     default:
       console.log(HELP);
       process.exit(1);
+  }
+}
+
+async function music(
+  sub: string | undefined,
+  arg: string | undefined,
+  v: { hint?: string; tags?: string; mood?: string; title?: string; prompt?: string; seconds?: string },
+) {
+  const { MusicLibrary, generateTrack } = await import("./music-library.js");
+  const { loadConfig } = await import("./config.js");
+  const { DeepInfra } = await import("./providers/deepinfra.js");
+  const cfg = loadConfig();
+  const lib = new MusicLibrary(cfg.musicLibrary);
+  const tags = v.tags ? v.tags.split(",").map((t) => t.trim()).filter(Boolean) : undefined;
+  const show = (t: { id: string; title: string; mood: string; tags: string[]; seconds: number; source: string }) =>
+    console.log(`${t.id.padEnd(28)} ${String(t.seconds).padStart(4)}s  ${t.source.padEnd(6)} "${t.title}" · ${t.mood || "-"} · ${t.tags.join(", ") || "-"}`);
+  switch (sub) {
+    case undefined:
+    case "list": {
+      const tracks = await lib.list();
+      console.log(`music library: ${lib.dir} · ${tracks.length} track${tracks.length === 1 ? "" : "s"}`);
+      tracks.forEach(show);
+      return;
+    }
+    case "add": {
+      if (!arg) throw new Error('give it a label, e.g. storyteller music add "dark horror drone" --hint "slow, eerie, distant piano"');
+      if (!cfg.apiKey) throw new Error("DEEPINFRA_API_KEY is not set");
+      const di = new DeepInfra(cfg);
+      di.onEvent = (e) => console.log(`  ${e.kind === "music" ? "🎵" : "🧠"} ${e.label} · ${(e.ms / 1000).toFixed(1)}s${e.cost ? ` · $${e.cost.toFixed(4)}` : ""}${e.error ? ` · ✗ ${e.error}` : ""}`);
+      const t = await generateTrack(di, lib, { title: arg, hint: v.hint, prompt: v.prompt, mood: v.mood, tags, seconds: num(v.seconds) });
+      console.log(`added:`);
+      show(t);
+      return;
+    }
+    case "import": {
+      if (!arg) throw new Error("which file? e.g. storyteller music import ~/Music/rain.mp3 --tags rain,calm");
+      show(await lib.import(path.resolve(arg), { title: v.title, mood: v.mood, tags }));
+      return;
+    }
+    case "label": {
+      if (!arg) throw new Error("which track id? see storyteller music list");
+      show(await lib.label(arg, { title: v.title, mood: v.mood, tags }));
+      return;
+    }
+    case "remove": {
+      if (!arg) throw new Error("which track id? see storyteller music list");
+      console.log((await lib.remove(arg)) ? `removed ${arg}` : `no track "${arg}"`);
+      return;
+    }
+    default:
+      throw new Error(`unknown music command "${sub}" (list, add, import, label, remove)`);
   }
 }
 

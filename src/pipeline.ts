@@ -12,6 +12,7 @@ import { drawSupervisedPanel, type QAReport } from "./directors/continuity-super
 import { editTimeline } from "./directors/film-editor.js";
 import { renderTimeline } from "./engine/render.js";
 import { renderWithRemotion } from "./engine/remotion.js";
+import { MusicLibrary, pickTrack } from "./music-library.js";
 import { actRequestSeconds, joinActs, planActs, scoreActs, scoreFilm } from "./directors/music-director.js";
 import { rewriteForRetention } from "./directors/script-doctor.js";
 import { getArtStyle } from "./styles.js";
@@ -68,7 +69,9 @@ export function downstreamOf(stage: Stage): Stage[] {
 }
 
 export interface MusicInfo {
-  mode: "ai" | "file" | "none";
+  mode: "ai" | "file" | "none" | "library";
+  /** Library mode: the chosen track and why. */
+  track?: { id: string; title: string; reason: string };
   file: string | null;
   prompt?: string;
   mood?: string;
@@ -478,6 +481,10 @@ export class Production {
       this.log("  ⚠ music set to your own track but none uploaded — no music");
       return { mode: "none", file: null };
     }
+    if (this.cfg.musicMode === "library") {
+      const picked = await this.pickFromLibrary();
+      if (picked) return picked;
+    }
     const tl = await p.readJson<Timeline>("timeline.json");
     const acts = planActs(tl.duration, tl.shots.map((s) => s.start));
     if (acts.length > 1) return this.makeActs(tl, acts);
@@ -487,7 +494,39 @@ export class Production {
     const audio = await this.di.generateMusic(brief.prompt, Math.min(240, Math.ceil(tl.duration) + 6), "score");
     const rel = `audio/music.${audio.subarray(0, 4).toString("ascii") === "RIFF" ? "wav" : "mp3"}`;
     await p.write(rel, audio);
+    await this.saveToLibrary(audio, brief.prompt, brief.mood, brief.bpm);
     return { mode: "ai", file: rel, prompt: brief.prompt, mood: brief.mood };
+  }
+
+  /** Library mode: the music supervisor picks a track; it is copied into the project so the film stays self-contained. */
+  private async pickFromLibrary(): Promise<MusicInfo | null> {
+    const lib = new MusicLibrary(this.cfg.musicLibrary);
+    const tracks = await lib.list();
+    if (!tracks.length) {
+      this.log(`  ⚠ music library is empty (${this.cfg.musicLibrary}); making an AI score instead (it will be saved to the library)`);
+      return null;
+    }
+    const p = this.project;
+    const board = p.has("storyboard.json") ? await p.readJson<Storyboard>("storyboard.json") : null;
+    const { track, reason, by } = await pickTrack(this.di, tracks, await this.bible(), await this.style(), board, this.cfg.musicHint);
+    const rel = `audio/music${path.extname(track.file)}`;
+    await p.write(rel, await fs.readFile(lib.path(track)));
+    this.log(`  🎵 from your library (${tracks.length} tracks): "${track.title}" · ${track.mood || track.tags.slice(0, 4).join(", ")} · ${by === "llm" ? reason : "picked by label match"}`);
+    return { mode: "library", file: rel, prompt: track.prompt, mood: track.mood, track: { id: track.id, title: track.title, reason } };
+  }
+
+  /** Every new AI score also lands in the music library, labelled, so later films can reuse it for free. */
+  private async saveToLibrary(audio: Buffer, prompt: string, mood: string, bpm?: number) {
+    if (!this.cfg.saveScoresToLibrary) return;
+    try {
+      const bible = await this.bible();
+      const raw = [bible.genre, bible.tone, ...(bible.themes ?? []), mood].map((x) => String(x ?? "").toLowerCase());
+      const tags = raw.flatMap((x) => x.split(/[,;/]| and /)).map((x) => x.trim()).filter((x) => x && x.length < 30);
+      const t = await new MusicLibrary(this.cfg.musicLibrary).add(audio, { title: `${bible.title} score`, mood, tags, bpm, prompt, source: "film" });
+      this.log(`  💾 saved to your music library as "${t.title}" (${t.id})`);
+    } catch (e) {
+      this.log(`  ⚠ could not save the score to the music library: ${(e as Error).message}`);
+    }
   }
 
   /** Long films: one brief per act (same palette), one piece per act, crossfaded into one track. */

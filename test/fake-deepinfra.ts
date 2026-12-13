@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 
 const tmp = mkdtempSync(path.join(os.tmpdir(), "st-fake-"));
+// tests never touch your real music library: AI scores get saved here instead
+process.env.STORYTELLER_MUSIC_LIBRARY = path.join(tmp, "music-library");
 
 function png(color: string, size = "384x672") {
   const f = path.join(tmp, `${color.replace("#", "")}-${size}.png`);
@@ -105,6 +107,14 @@ export function fakeDeepInfra(opts: { rejectEditModel?: string; failEditOnce?: b
         calls.chat.push("doctor");
         const orig = String(body.messages[1].content).split('"""')[1]?.trim() ?? "";
         return json({ choices: [{ message: { content: JSON.stringify({ script: "Watch closely. " + orig }) } }] });
+      }
+      if (sys.includes("music supervisor")) {
+        // a stand-in for the LLM's taste: pick the horror track if there is one, else the first
+        calls.chat.push("supervisor");
+        const lines = String(body.messages[1].content).split("\n").filter((l) => l.startsWith("- id="));
+        const line = lines.find((l) => /horror/.test(l)) ?? lines[0] ?? "";
+        const id = /id=(\S+)/.exec(line)?.[1] ?? "none";
+        return json({ choices: [{ message: { content: JSON.stringify({ id, reason: "fits the horror tone" }) } }] });
       }
       const role = sys.includes("music director") ? "music" : sys.includes("story analyst") ? "analyst" : sys.includes("art director") ? "art" : "storyboard";
       calls.chat.push(role);

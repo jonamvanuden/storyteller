@@ -91,6 +91,26 @@ keeps the score.
 **Transitions:** `cut` (with punch-in), `flash`, `slash`, `whip`, `zoom`, `wipe`, `fade`.
 Camera and FX changes are free to re-apply: `storyteller run <project> --from timeline` (no API calls except a missing music step).
 
+## Music library
+
+An AI score costs about $0.10 per short film (ACE-Step bills per second of music). Build a library of labelled tracks once,
+and every film picks the best fit instead: one cheap LLM call, no new score.
+
+```bash
+storyteller music add "dark horror drone" --hint "slow, eerie, distant piano, low strings"   # ACE-Step makes it (~3 min, ~$0.18)
+storyteller music add "tense chase" --hint "driving percussion, 120 bpm" --tags action,chase --seconds 120
+storyteller music import ~/Music/rain-loop.mp3 --tags rain,calm,melancholic                    # your own audio
+storyteller music list
+storyteller music label dark-horror-drone --tags horror,night,dread                             # fix the labels
+storyteller music remove tense-chase
+```
+
+- `add` turns your label and hint into an ACE-Step prompt plus 5–10 tags (genre, mood, energy, scene). Add your own with `--tags`/`--mood`, or pass the exact `--prompt`.
+- **Use it:** "From my music library" under Music in the studio, `--library-music` on the CLI, or `STORYTELLER_MUSIC_MODE=library` in `.env` to make it the default.
+  The music supervisor (LLM) picks by genre, emotional arc and shot moods, falling back to matching labels; the track is copied into the film and loops under it.
+- **It grows by itself:** every new AI score (from films in AI-score mode, or library films while the library is empty) is saved there with its labels. Turn that off with `STORYTELLER_SAVE_SCORES=0`.
+- It lives in `./music-library` (where you run storyteller), or `STORYTELLER_MUSIC_LIBRARY`.
+
 ## Art styles
 
 `--art-style` (studio: **Art style**) picks the look. Each style changes the art direction, every image prompt, what the art check accepts, the texture the editor adds, and the caption and title look in the render:

@@ -4,3 +4,4 @@ projects
 *.log
 .env
 src/web/ui.ts
+music-library
