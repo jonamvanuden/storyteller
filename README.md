@@ -262,3 +262,7 @@ npm i && npm run build && npm test     # tests use a fake DeepInfra and render a
 V1 (this): script → bible → style → characters → storyboard → consistent panels → narrator → camera/captions/music → mp4.
 Next: music director (mood-tagged library + cue timeline), sound design layers, multi-view character sheets,
 parallax layers, continuity QA pass (vision model rejects off-model panels), selective image-to-video for key shots.
+
+## Style presets (storyteller-short)
+
+The **🎨 Styles** page fixes a look for good. Describe the look, storyteller draws 6 samples on your image server, you pick the 3 that are exactly right and approve them. Those 3 images are frozen. Every film made in that preset (pick it under *Look → Style preset*) draws every portrait, background and panel from the 3 images, plus the character or the location as the 4th reference (the location for wide and establishing shots). The art check compares each panel against the style images. Presets live in `style-presets/` (`STORYTELLER_STYLE_PRESETS`), and each film keeps its own copy in `style-refs/`.

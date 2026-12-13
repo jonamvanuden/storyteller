@@ -87,6 +87,8 @@ export async function reviewPanel(ctx: PanelContext, shot: Shot, file: string): 
   const { chars, loc } = shotCast(shot, cast, world);
   const refs: { label: string; file: string }[] = chars.slice(0, 3).map((c) => ({ label: `REFERENCE — character "${c.name}" (approved design and art style):`, file: c.master }));
   const anchor = styleAnchor(cast, world, chars[0]);
+  // a style preset: the film's look is fixed by its reference images, so judge the style against two of them
+  for (const r of (ctx.styleRefs ?? []).slice(0, 2)) refs.unshift({ label: "REFERENCE — this film's FIXED ART STYLE (judge only the style against it; its content is irrelevant):", file: r });
   if (!refs.length && anchor) refs.push({ label: "REFERENCE — approved art style of this film (content is irrelevant, judge only the style):", file: anchor });
   if (loc && refs.length < 4) refs.push({ label: `REFERENCE — location "${loc.name}":`, file: loc.reference });
 

@@ -63,12 +63,15 @@ export async function reviewReference(
   style: Style,
   ref: { kind: ReferenceKind; id: string; name: string; description: string },
   file: string,
+  styleFiles: string[] = [],
 ): Promise<Review> {
   const parts: Parameters<typeof di.visionJSON>[1] = [
     `REFERENCE CHECK ${ref.kind} ${ref.id}: ${ref.kind === "portrait" ? "character portrait of" : "empty location"} "${ref.name}". ${ref.description}`,
     `Film style: ${style.name}; ${colorClause(style)}; ${style.lineWork}; ${style.shading}. REQUIRED ART STYLE: ${getArtStyle(style.artStyle).qaRule}`,
-    { label: "CANDIDATE reference image to judge:", image: await thumbnailJpeg(file, 768) },
   ];
+  // a style preset: compare the style with its fixed reference images
+  for (const f of styleFiles.slice(0, 2)) parts.push({ label: "REFERENCE — this film's FIXED ART STYLE (judge only the style against it):", image: await thumbnailJpeg(f, 512) });
+  parts.push({ label: "CANDIDATE reference image to judge:", image: await thumbnailJpeg(file, 768) });
   const raw = await di.visionJSON(SYSTEM, parts, ReviewSchema, { model: cfg.qaModel, label: `art check ${ref.kind} ${ref.name}` });
   const issues = raw.issues.map((i) => i.trim().toLowerCase().replace(/[\s-]+/g, "_"));
   const hard = issues.filter((i): i is IssueCode => (HARD as string[]).includes(i));
@@ -88,6 +91,8 @@ export async function drawCheckedReference(
     log: (m: string) => void;
     rel: string;
     ref: { kind: ReferenceKind; id: string; name: string; description: string };
+    /** A style preset's reference images (project-relative), to judge the style against. */
+    styleRefs?: string[];
   },
   draw: (fix: string | undefined) => Promise<Buffer>,
 ): Promise<ReferenceReport> {
@@ -105,7 +110,7 @@ export async function drawCheckedReference(
     const a: ReferenceAttempt = { attempt: n + 1, file: out, fix, review: null };
     attempts.push(a);
     try {
-      a.review = await reviewReference(di, cfg, style, ref, project.p(out));
+      a.review = await reviewReference(di, cfg, style, ref, project.p(out), (opts.styleRefs ?? []).map((r) => project.p(r)));
     } catch (e) {
       a.error = (e as Error).message.slice(0, 200);
       log(`  ⚠ ${what}: art check unavailable (${a.error}); keeping it`);

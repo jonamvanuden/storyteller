@@ -7,7 +7,8 @@ import { analyzeStory } from "./directors/story-analyst.js";
 import { directArt } from "./directors/art-director.js";
 import { buildWorld, castCharacters } from "./directors/casting-director.js";
 import { storyboard } from "./directors/storyboard-director.js";
-import { drawPanelWith, type PanelContext } from "./directors/panel-artist.js";
+import { STYLE_REFS_DIR, drawPanelWith, styleRefs, type PanelContext } from "./directors/panel-artist.js";
+import { STYLE_REF_COUNT, StylePresets } from "./style-presets.js";
 import { drawSupervisedPanel, type QAReport } from "./directors/continuity-supervisor.js";
 import { editTimeline, hookLine } from "./directors/film-editor.js";
 import { SHORT_MIN_SECONDS, assertShort } from "./directors/pacing.js";
@@ -312,6 +313,7 @@ export class Production {
         await this.project.remove("audio/score");
       }
       if (s === "cast") await this.project.remove("characters");
+      if (s === "style") await this.project.remove(STYLE_REFS_DIR);
       if (s === "world") await this.project.remove("locations");
       if (s === "panels") await this.project.remove("shots");
       // only the narration clips: the score lives in audio/ too and is its own stage
@@ -371,6 +373,18 @@ export class Production {
         break;
       }
       case "style": {
+        await p.remove(STYLE_REFS_DIR);
+        if (this.cfg.stylePreset) {
+          // a frozen preset: its style text and its 3 approved reference images, copied into the film so it never changes
+          const preset = await new StylePresets(this.cfg.stylePresetsDir).get(this.cfg.stylePreset);
+          if (!preset.approvedAt || preset.refs.length !== STYLE_REF_COUNT) throw new Error(`style preset "${preset.name}" has no 3 approved references yet: approve 3 samples on the Styles page first`);
+          await p.writeJson("style.json", { ...preset.style, name: preset.name });
+          for (let i = 0; i < preset.refs.length; i++) await p.write(`${STYLE_REFS_DIR}/ref-${i + 1}.png`, await fs.readFile(path.join(this.cfg.stylePresetsDir, preset.id, preset.refs[i]!)));
+          await p.writeJson(`${STYLE_REFS_DIR}/preset.json`, { id: preset.id, name: preset.name, approvedAt: preset.approvedAt });
+          this.log(`  🎨 style preset "${preset.name}" (frozen, ${preset.refs.length} reference images): every image is drawn from them`);
+          this.log(`     prompt prefix: ${clip(preset.style.promptPrefix, 160)}`);
+          break;
+        }
         const style = await directArt(this.di, await this.bible(), this.cfg.styleHint, this.cfg.artStyle);
         await p.writeJson("style.json", style);
         this.log(`  🎨 ${style.name} · ${getArtStyle(style.artStyle).label} · ${style.colorMode}${style.accentColor ? ` (${style.accentColor})` : ""}`);
@@ -383,8 +397,8 @@ export class Production {
         const worldToo = !p.has(OUTPUT.world);
         if (worldToo) this.log("  drawing the backgrounds alongside, in the same queue");
         const [cast, world] = await Promise.all([
-          castCharacters(this.di, p, await this.bible(), await this.style(), this.cfg, this.log),
-          worldToo ? buildWorld(this.di, p, await this.bible(), await this.style(), this.cfg, this.log) : Promise.resolve(null),
+          castCharacters(this.di, p, await this.bible(), await this.style(), this.cfg, this.log, styleRefs(p)),
+          worldToo ? buildWorld(this.di, p, await this.bible(), await this.style(), this.cfg, this.log, styleRefs(p)) : Promise.resolve(null),
         ]);
         await p.writeJson("cast.json", cast);
         this.log(`  ${cast.characters.length} character portraits ready: ${cast.characters.map((c) => c.name).join(", ") || "none"}`);
@@ -395,7 +409,7 @@ export class Production {
         break;
       }
       case "world": {
-        const world = await buildWorld(this.di, p, await this.bible(), await this.style(), this.cfg, this.log);
+        const world = await buildWorld(this.di, p, await this.bible(), await this.style(), this.cfg, this.log, styleRefs(p));
         await p.writeJson("world.json", world);
         this.log(`  ${world.locations.length} location references ready`);
         break;
@@ -517,7 +531,7 @@ export class Production {
   }
 
   private async panelContext(): Promise<PanelContext> {
-    return { di: this.di, project: this.project, style: await this.style(), cast: await this.cast(), world: await this.world(), cfg: this.cfg, log: this.log };
+    return { di: this.di, project: this.project, style: await this.style(), cast: await this.cast(), world: await this.world(), cfg: this.cfg, log: this.log, styleRefs: styleRefs(this.project) };
   }
 
   /** Draw one panel, through the continuity supervisor when QA is on. */

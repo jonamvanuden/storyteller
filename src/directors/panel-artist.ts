@@ -2,7 +2,7 @@ import { promises as fs } from "node:fs";
 import type { DeepInfra } from "../providers/deepinfra.js";
 import type { Project } from "../project.js";
 import type { StorytellerConfig } from "../config.js";
-import { panelPrompt, type PanelMode } from "../prompts.js";
+import { panelPrompt, presetPanelPrompt, type PanelMode } from "../prompts.js";
 import { composeReferenceSheet } from "../engine/ffmpeg.js";
 import type { Cast, CharacterAsset, LocationAsset, Shot, Style, World } from "../types.js";
 
@@ -14,6 +14,30 @@ export interface PanelContext {
   world: World;
   cfg: StorytellerConfig;
   log: (m: string) => void;
+  /** A style preset's 3 frozen reference images (project-relative); every image is drawn from them. */
+  styleRefs?: string[];
+}
+
+/** Where a film keeps its copy of the style preset's references. */
+export const STYLE_REFS_DIR = "style-refs";
+
+/** The film's style references (style preset), in order; empty without a preset. */
+export function styleRefs(project: Project): string[] {
+  const out: string[] = [];
+  for (let i = 1; i <= 3; i++) if (project.has(`${STYLE_REFS_DIR}/ref-${i}.png`)) out.push(`${STYLE_REFS_DIR}/ref-${i}.png`);
+  return out;
+}
+
+/**
+ * The 4th reference next to the 3 style images: the character or the location, whichever matters more in the shot.
+ * Wide and establishing shots are about the place; anything closer is about the main character.
+ */
+export function presetSlot(shot: Shot, chars: CharacterAsset[], loc: LocationAsset | undefined): { kind: "character"; char: CharacterAsset } | { kind: "location"; loc: LocationAsset } | null {
+  const placeShot = shot.shotType === "establishing" || shot.shotType === "wide";
+  if (chars.length && !(placeShot && loc)) return { kind: "character", char: chars[0]! };
+  if (loc) return { kind: "location", loc };
+  if (chars.length) return { kind: "character", char: chars[0]! };
+  return null;
 }
 
 export interface DrawOptions {
@@ -58,6 +82,8 @@ export async function drawPanelWith(ctx: PanelContext, shot: Shot, opts: DrawOpt
   const { di, project, style, cast, world, cfg, log } = ctx;
   const rel = opts.out ?? `shots/${shot.id}.png`;
   const { chars, loc } = shotCast(shot, cast, world);
+  // a style preset: always draw from its 3 style images (+ the character or location), whatever the mode
+  if (ctx.styleRefs?.length && cfg.editModel) return drawWithPreset(ctx, shot, chars, loc, rel, opts);
   let mode: PanelMode = opts.mode ?? (cfg.editModel && chars.length ? "sheet" : "text");
   if (!cfg.editModel) mode = "text";
   if ((mode === "sheet" || mode === "single-ref") && !chars.length) mode = "text";
@@ -99,6 +125,23 @@ export async function drawPanelWith(ctx: PanelContext, shot: Shot, opts: DrawOpt
   }
   await project.write(rel, await di.generateImage(panelPrompt(style, shot, chars, loc, "text", opts.fix), cfg.imageSize, undefined, `${shot.id} text`));
   return { rel, mode: "text" };
+}
+
+async function drawWithPreset(ctx: PanelContext, shot: Shot, chars: CharacterAsset[], loc: LocationAsset | undefined, rel: string, opts: DrawOptions): Promise<{ rel: string; mode: PanelMode }> {
+  const { di, project, style, cfg } = ctx;
+  // "style-ref" / "text" redraws (after a style problem or a wrong reference) use the style images alone
+  const styleOnly = opts.mode === "style-ref" || opts.mode === "text";
+  const slot = styleOnly ? null : presetSlot(shot, chars, loc);
+  const files = [...ctx.styleRefs!, ...(slot ? [slot.kind === "character" ? slot.char.master : slot.loc.reference] : [])];
+  const img = await di.editImage(
+    await Promise.all(files.map((f) => fs.readFile(project.p(f)))),
+    presetPanelPrompt(style, shot, chars, loc, ctx.styleRefs!.length, slot, opts.fix),
+    cfg.imageSize,
+    undefined,
+    `${shot.id} style×${ctx.styleRefs!.length}${slot ? ` + ${slot.kind === "character" ? slot.char.name : slot.loc.name}` : ""}`,
+  );
+  await project.write(rel, img);
+  return { rel, mode: styleOnly ? "style-ref" : "sheet" };
 }
 
 /** Back-compat wrapper. */

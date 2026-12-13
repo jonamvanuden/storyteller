@@ -6,6 +6,9 @@ import path from "node:path";
 import { DEPENDS_ON, Production, STAGES, type Stage } from "../pipeline.js";
 import { explainProblem } from "./problems.js";
 import { ScriptTooLongError, assertShort } from "../directors/pacing.js";
+import { SAMPLE_COUNT, SAMPLE_SUBJECTS, StylePresets, samplePrompt, type StylePreset } from "../style-presets.js";
+import { DeepInfra } from "../providers/deepinfra.js";
+import { directArt } from "../directors/art-director.js";
 import { Project } from "../project.js";
 import { QUALITY_PRESETS, type StorytellerConfig } from "../config.js";
 import type { FetchLike } from "../providers/deepinfra.js";
@@ -40,7 +43,7 @@ interface Job {
   listeners: Set<http.ServerResponse>;
 }
 
-const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "pacing", "maxShots", "retentionRewrite", "artStyle", "imageProvider", "imageFallbackMinutes"] as const;
+const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "pacing", "maxShots", "retentionRewrite", "artStyle", "imageProvider", "imageFallbackMinutes", "stylePreset"] as const;
 const MUSIC_KEYS = ["musicMode", "musicHint", "music"] as const;
 const AUDIO_EXT = [".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"];
 
@@ -191,6 +194,85 @@ export function createStudio(opts: StudioOptions) {
     return out.sort((a, b) => b.mtime - a.mtime);
   }
 
+  // ─── Style presets: describe a style, draw samples on the image server, approve 3, frozen ───────────
+  const presets = () => new StylePresets(loadConfig(opts.baseConfig ?? {}).stylePresetsDir);
+  const styleJobs = new Map<string, { running: boolean; drawn: number; total: number; error: string | null }>();
+  const presetView = (p: StylePreset) => ({
+    ...p,
+    sampleUrls: p.samples.map((s) => ({ rel: s, url: `/style-files/${p.id}/${s}` })),
+    refUrls: p.refs.map((r) => `/style-files/${p.id}/${r}`),
+    job: styleJobs.get(p.id) ?? null,
+  });
+  /** Draws SAMPLE_COUNT samples in the background (on the film image server: your PC's Klein by default). */
+  const drawSamples = (id: string) => {
+    const j = { running: true, drawn: 0, total: SAMPLE_COUNT, error: null as string | null };
+    styleJobs.set(id, j);
+    void (async () => {
+      try {
+        const p = await presets().get(id);
+        const cfg = loadConfig({ quality: STUDIO_QUALITY, ...opts.baseConfig });
+        const di = new DeepInfra(cfg, opts.fetchImpl);
+        // one after another: the GPU draws one at a time anyway, and the preset file is updated per sample
+        for (const [i, subject] of SAMPLE_SUBJECTS.slice(0, SAMPLE_COUNT).entries()) {
+          const png = await di.generateImage(samplePrompt(p.style, subject), cfg.imageSize, undefined, `style sample ${i + 1}`);
+          await presets().addSample(id, png);
+          j.drawn++;
+        }
+      } catch (e) {
+        j.error = (e as Error).message.slice(0, 300);
+      } finally {
+        j.running = false;
+      }
+    })();
+  };
+
+  async function handleStyles(req: http.IncomingMessage, res: http.ServerResponse, rest: string[], method: string) {
+    const [id, action] = rest;
+    if (id) await presets().get(id).catch(() => { throw new HttpError(404, `no such style preset: ${id}`); });
+    if (!id) {
+      if (method === "GET") return json(res, (await presets().list()).map(presetView));
+      if (method === "POST") {
+        const body = await readBody(req);
+        const name = String(body.name ?? "").trim();
+        const description = String(body.description ?? "").trim();
+        const artStyle = ART_STYLES[String(body.artStyle ?? "manga")] ? String(body.artStyle ?? "manga") : "manga";
+        if (!name) throw new HttpError(400, "give the style a name");
+        if (!description) throw new HttpError(400, "describe the look you want");
+        // the art director writes the style text once; it is frozen with the preset
+        const cfg = loadConfig({ quality: STUDIO_QUALITY, ...opts.baseConfig });
+        const di = new DeepInfra(cfg, opts.fetchImpl);
+        const bible = { title: name, logline: "", genre: "short-form narrated stories", setting: "varied", tone: "", themes: [], narrator: { persona: "", gender: "neutral" as const }, characters: [], locations: [], emotionalArc: [] };
+        const style = await directArt(di, bible, description, artStyle);
+        const p = await presets().create(name, description, artStyle, { ...style, name });
+        drawSamples(p.id);
+        return json(res, presetView(await presets().get(p.id)), 201);
+      }
+    }
+    if (id && !action && method === "GET") return json(res, presetView(await presets().get(id)));
+    if (id && !action && method === "DELETE") {
+      await presets().remove(id);
+      styleJobs.delete(id);
+      return json(res, { ok: true });
+    }
+    if (id && action === "samples" && method === "POST") {
+      const p = await presets().get(id);
+      if (p.approvedAt) throw new HttpError(409, "this style is frozen");
+      if (styleJobs.get(id)?.running) throw new HttpError(409, "already drawing samples");
+      drawSamples(id);
+      return json(res, presetView(p), 202);
+    }
+    if (id && action === "approve" && method === "POST") {
+      const body = await readBody(req);
+      const pick = Array.isArray(body.pick) ? body.pick.map(String) : [];
+      try {
+        return json(res, presetView(await presets().approve(id, pick)));
+      } catch (e) {
+        throw new HttpError(400, (e as Error).message);
+      }
+    }
+    throw new HttpError(404, "not found");
+  }
+
   async function handle(req: http.IncomingMessage, res: http.ServerResponse) {
     const url = new URL(req.url ?? "/", "http://x");
     const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
@@ -208,7 +290,15 @@ export function createStudio(opts: StudioOptions) {
       return serveFile(req, res, file);
     }
 
+    if (parts[0] === "style-files" && parts[1] && method === "GET") {
+      const file = presets().file(parts[1], parts.slice(2).join("/"));
+      if (!existsSync(file) || !statSync(file).isFile()) throw new HttpError(404, "not found");
+      return serveFile(req, res, file);
+    }
+
     if (parts[0] !== "api") throw new HttpError(404, "not found");
+
+    if (parts[1] === "styles") return handleStyles(req, res, parts.slice(2), method);
 
     if (parts[1] === "health")
       return json(res, {
@@ -225,6 +315,8 @@ export function createStudio(opts: StudioOptions) {
         stages: STAGES,
         depends: DEPENDS_ON,
         artStyles: Object.values(ART_STYLES).map((a) => ({ id: a.id, label: a.label, description: a.description })),
+        // approved (frozen) style presets a film can use
+        stylePresets: (await presets().list()).filter((p) => p.approvedAt).map((p) => ({ id: p.id, name: p.name, refs: p.refs.map((r) => `/style-files/${p.id}/${r}`) })),
         // the models every studio film uses
         models: (() => {
           const c = loadConfig({ ...(opts.baseConfig ?? {}), quality: STUDIO_QUALITY });
@@ -308,7 +400,7 @@ export function createStudio(opts: StudioOptions) {
         case "settings": {
           const old = p.has("settings.json") ? await p.readJson<Record<string, unknown>>("settings.json") : {};
           const next: Record<string, unknown> = { ...old, ...pickSettings(body) };
-          for (const k of ["styleHint", "musicHint", "targetSeconds", "maxShots"]) if (body[k] === "" || body[k] === null) delete next[k];
+          for (const k of ["styleHint", "musicHint", "targetSeconds", "maxShots", "stylePreset"]) if (body[k] === "" || body[k] === null) delete next[k];
           if (next.musicMode !== "file") delete next.music;
           await p.writeJson("settings.json", next);
           const musicChanged = MUSIC_KEYS.some((k) => JSON.stringify(old[k]) !== JSON.stringify(next[k]));
@@ -429,6 +521,7 @@ function pickSettings(input: unknown): Partial<StorytellerConfig> {
   if (out.musicVolume !== undefined) out.musicVolume = Math.min(1, Math.max(0, Number(out.musicVolume) || 0));
   if (out.musicMode !== undefined && !["ai", "file", "none", "library"].includes(String(out.musicMode))) delete out.musicMode;
   if (out.engine !== undefined && !["remotion", "ffmpeg"].includes(String(out.engine))) delete out.engine;
+  if (out.stylePreset !== undefined && !/^[a-z0-9][a-z0-9-]*$/.test(String(out.stylePreset))) delete out.stylePreset;
   if (out.titleCard !== undefined) out.titleCard = Boolean(out.titleCard);
   if (out.qa !== undefined) out.qa = Boolean(out.qa);
   if (out.pacing !== undefined && !["slow", "normal", "fast"].includes(String(out.pacing))) delete out.pacing;

@@ -137,3 +137,36 @@ export function panelPrompt(
       : `The reference image is a model sheet showing, left to right: ${order.join(", ")}. Keep their faces, hair, outfits and the art style exactly consistent with the sheet, and draw each character only once`;
   return `${intro}, but draw a completely NEW single full-frame picture in the same art style (do not copy the reference layout): ${body}. ${avoid}`;
 }
+
+// ─── Style presets (storyteller-short): 3 frozen style images go with every drawing ───────────────
+
+/** How the prompt names the style images (always images 1..n, before any content reference). */
+export function styleRefsIntro(n: number) {
+  const list = n === 1 ? "Image 1 shows" : `Images 1-${n} show`;
+  return `${list} this film's ART STYLE ONLY: copy their line work, inking, shading, colour treatment and finish exactly, but NOT their content, characters or composition`;
+}
+
+/** A panel drawn from the preset's style images + the character or location in the next slot. */
+export function presetPanelPrompt(
+  style: Style,
+  shot: Shot,
+  chars: CharacterAsset[],
+  loc: LocationAsset | undefined,
+  styleCount: number,
+  slot: { kind: "character"; char: CharacterAsset } | { kind: "location"; loc: LocationAsset } | null,
+  fix?: string,
+) {
+  const n = styleCount + 1;
+  const slotLine = !slot
+    ? ""
+    : slot.kind === "character"
+      ? ` Image ${n} is ${slot.char.name}: keep their face, hair and outfit exactly as there${chars.length > 1 ? `; ${chars.slice(1).map((c) => c.name).join(" and ")} are described in the text` : ""}.`
+      : ` Image ${n} is the ${slot.loc.name}: use it for the setting and the light, not as a layout.`;
+  const body = panelPrompt(style, shot, chars, loc, "text", fix);
+  return `${styleRefsIntro(styleCount)}.${slotLine} Draw a completely NEW single full-frame picture in exactly that art style: ${body}`;
+}
+
+/** A cast portrait or background drawn from the style images alone. */
+export function presetReferencePrompt(styleCount: number, prompt: string) {
+  return `${styleRefsIntro(styleCount)}. Draw a completely NEW single full-frame picture in exactly that art style: ${prompt}`;
+}

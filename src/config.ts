@@ -78,6 +78,10 @@ export interface StorytellerConfig {
   musicMode: "ai" | "file" | "none" | "library";
   /** Folder of reusable, labelled background tracks (see music-library.ts). */
   musicLibrary: string;
+  /** Folder with the style presets (storyteller-short). */
+  stylePresetsDir: string;
+  /** The film's style preset id: its frozen style text and 3 reference images replace the AI art director. */
+  stylePreset?: string | null;
   /** Save every new AI score into the music library, so it grows by itself. */
   saveScoresToLibrary: boolean;
   /** Your own track (absolute, or relative to the project folder). Used when musicMode is "file" (or set via --music). */
@@ -247,6 +251,8 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     browser: e("STORYTELLER_BROWSER") ?? null,
     musicMode: (["ai", "file", "none", "library"].includes(env.STORYTELLER_MUSIC_MODE ?? "") ? env.STORYTELLER_MUSIC_MODE : "ai") as StorytellerConfig["musicMode"],
     musicLibrary: path.resolve(e("STORYTELLER_MUSIC_LIBRARY") ?? "music-library"),
+    stylePresetsDir: path.resolve(e("STORYTELLER_STYLE_PRESETS") ?? "style-presets"),
+    stylePreset: e("STORYTELLER_STYLE_PRESET") ?? null,
     saveScoresToLibrary: e("STORYTELLER_SAVE_SCORES") !== "0",
     music: null,
     musicVolume: 0.35,

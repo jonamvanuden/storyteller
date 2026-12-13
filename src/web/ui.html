@@ -43,6 +43,14 @@
   .pitem .wt, .wtitle { font: 11px var(--mono); color: var(--dim); letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .wtitle { font-size: 12.5px; margin-bottom: 4px; }
   .models { display: grid; gap: 3px; font-size: 13px; padding: 8px 0 2px; }
+  .refrow { display: flex; gap: 8px; margin-top: 8px; }
+  .refrow img { width: 96px; aspect-ratio: 9 / 16; object-fit: cover; border: 1px solid var(--line); cursor: zoom-in; }
+  .samples { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 10px; }
+  .sample { position: relative; border: 2px solid var(--line); cursor: pointer; background: #000; }
+  .sample img { width: 100%; aspect-ratio: 9 / 16; object-fit: cover; display: block; }
+  .sample.on { border-color: var(--red); box-shadow: 0 0 10px var(--red); }
+  .sample .n { position: absolute; top: 6px; left: 6px; background: var(--red); color: #000; font-weight: 800; padding: 1px 7px; font-size: 12px; }
+  .frozen { color: var(--red); font-weight: 700; }
   .pitem .m { font-size: 11px; color: var(--dim); display: flex; gap: 8px; align-items: center; margin-top: 2px; }
   .bar { height: 3px; background: var(--line); margin-top: 6px; }
   .bar i { display: block; height: 100%; background: var(--red); }
@@ -152,6 +160,7 @@
   </header>
   <aside>
     <button class="btn primary new" onclick="showNew()">+ New film</button>
+    <button class="btn new" onclick="showStyles()">🎨 Styles</button>
     <div class="plist" id="plist"></div>
   </aside>
   <main id="main"></main>
@@ -192,6 +201,7 @@ async function health() {
   try {
     const h = await api("/api/health");
     state.models = h.models || {};
+    state.stylePresets = h.stylePresets || [];
     state.depends = h.depends || {};
     state.artStyles = h.artStyles || [];
     state.runpod = h.runpod || { configured: false, default: false };
@@ -226,6 +236,8 @@ function settingsForm(s = {}) {
 
   <section class="sect">
     <h3><span>2</span> Look</h3>
+    ${field("Style preset", `<select id="sPreset" onchange="presetChanged()"><option value="">None: the AI art director picks a look for this film</option>${(state.stylePresets || []).map((p) => opt(p.id, s.stylePreset || "", "🔒 " + esc(p.name))).join("")}</select>`,
+      `<span id="presetInfo">A frozen style from the <b>Styles</b> page: every image is drawn from its 3 reference images, so every film in it looks the same.</span>`)}
     ${field("Art style", `<select id="sArt" onchange="artChanged()">${(state.artStyles.length ? state.artStyles : [{ id: "manga", label: "Manga" }]).map((a) => opt(a.id, s.artStyle || "manga", esc(a.label))).join("")}</select>`,
       `<span id="artInfo"></span>`)}
     <div class="grid g2">
@@ -299,6 +311,15 @@ function settingsForm(s = {}) {
       `onchange="document.getElementById('sQa').dataset.touched=1"`)}
   </section>`;
 }
+function presetChanged() {
+  const id = $("#sPreset")?.value, p = (state.stylePresets || []).find((x) => x.id === id);
+  // a preset fixes the look: the art style and style details don't apply
+  for (const sel of ["#sArt", "#sStyle"]) { const el = $(sel); if (el) { el.disabled = !!p; el.closest(".field").style.opacity = p ? ".45" : ""; } }
+  const box = $("#presetInfo"); if (!box) return;
+  box.innerHTML = p
+    ? `Drawn from these 3 images:<div class="refrow">${p.refs.map((u) => `<img src="${u}" onclick="zoom('${u}')">`).join("")}</div>`
+    : `A frozen style from the <b>Styles</b> page: every image is drawn from its 3 reference images, so every film in it looks the same.`;
+}
 function artChanged() {
   const id = $("#sArt")?.value, a = state.artStyles.find((x) => x.id === id);
   if ($("#artInfo")) $("#artInfo").textContent = a ? a.description : "";
@@ -344,6 +365,7 @@ function readSettings() {
   return {
     styleHint: $("#sStyle").value.trim(),
     artStyle: $("#sArt").value,
+    stylePreset: $("#sPreset")?.value || "",
     voice: $("#sVoice").value,
     width: dims[0], height: dims[1],
     targetSeconds: $("#sSeconds").value ? Number($("#sSeconds").value) : "",
@@ -362,6 +384,67 @@ function readSettings() {
     musicHint: $("#sMusicHint").value.trim(),
     musicVolume: Number($("#sMusicVol").value),
   };
+}
+
+// ─── Styles: describe a look, draw samples, approve 3, frozen ─────────────────────────────
+state.stylePick = {};
+async function showStyles() {
+  state.current = null; closeStream(); clearInterval(state.stylePoll);
+  await loadProjects();
+  const list = await api("/api/styles").catch((e) => { toast(e.message); return []; });
+  const fam = (state.artStyles.length ? state.artStyles : [{ id: "manga", label: "Manga" }]).map((a) => `<option value="${a.id}">${esc(a.label)}</option>`).join("");
+  $("#main").innerHTML = `
+    <h1>Styles</h1>
+    <p class="logline">A style preset fixes the look of every film made in it. Describe the look, storyteller draws ${6} samples on your image server, you pick the <b>3</b> that are exactly right. Those 3 images are then frozen: every portrait, background and panel of a film in this style is drawn from them.</p>
+    <div class="form">
+      <section class="sect">
+        <h3><span>+</span> New style</h3>
+        <div class="grid g2">
+          <div class="field"><label>Name</label><input type="text" id="stName" placeholder="e.g. Ink & Red"></div>
+          <div class="field"><label>Based on</label><select id="stFam">${fam}</select></div>
+        </div>
+        <div class="field"><label>The look you want</label><input type="text" id="stDesc" placeholder="e.g. gritty black and white manga, heavy ink, red only on glowing screens"></div>
+        <div class="row"><button class="btn primary" onclick="createStyle()">Create &amp; draw samples</button><span class="muted" style="font-size:12px">The art director writes the style text once (DeepInfra), the samples are drawn on your image server.</span></div>
+      </section>
+      ${list.map(styleCard).join("") || '<div class="empty">No styles yet.</div>'}
+    </div>`;
+  if (list.some((p) => p.job?.running)) state.stylePoll = setTimeout(showStyles, 2500);
+}
+function styleCard(p) {
+  const pick = state.stylePick[p.id] || [];
+  const status = p.approvedAt ? `<span class="frozen">🔒 frozen</span>` : p.job?.running ? `<span class="pulse">drawing samples ${p.job.drawn}/${p.job.total}…</span>` : p.job?.error ? `<span style="color:var(--err)">✗ ${esc(p.job.error)}</span>` : `pick 3 · <b>${pick.length}/3</b> picked`;
+  const body = p.approvedAt
+    ? `<div class="refrow">${p.refUrls.map((u) => `<img src="${u}" onclick="zoom('${u}')">`).join("")}</div>`
+    : `<div class="samples">${p.sampleUrls.map((s) => { const k = pick.indexOf(s.rel); return `<div class="sample ${k >= 0 ? "on" : ""}" onclick="togglePick('${p.id}','${s.rel}')"><img src="${s.url}">${k >= 0 ? `<span class="n">${k + 1}</span>` : ""}</div>`; }).join("") || '<div class="muted">No samples yet.</div>'}</div>
+       <div class="row"><button class="btn primary" ${pick.length === 3 ? "" : "disabled"} onclick="approveStyle('${p.id}')">Approve these 3 &amp; freeze</button><button class="btn" ${p.job?.running ? "disabled" : ""} onclick="moreSamples('${p.id}')">Draw 6 more</button></div>`;
+  return `<section class="sect">
+    <h3>${esc(p.name)} <span class="muted" style="font-weight:400;font-size:12px">${esc(p.description)}</span></h3>
+    <div>${status}</div>
+    ${body}
+    <div class="help"><code>${esc(p.style.promptPrefix)}</code></div>
+    <div class="row"><button class="btn ghost small" onclick="deleteStyle('${p.id}')">Delete</button></div>
+  </section>`;
+}
+function togglePick(id, rel) {
+  const pick = (state.stylePick[id] ||= []);
+  const k = pick.indexOf(rel);
+  if (k >= 0) pick.splice(k, 1); else if (pick.length < 3) pick.push(rel); else toast("3 picked: click one to unpick it first");
+  showStyles();
+}
+async function createStyle() {
+  try {
+    const p = await api("/api/styles", { method: "POST", body: { name: $("#stName").value, description: $("#stDesc").value, artStyle: $("#stFam").value } });
+    toast(`"${p.name}": drawing samples…`); showStyles();
+  } catch (e) { toast(e.message); }
+}
+async function moreSamples(id) { try { await api(`/api/styles/${id}/samples`, { method: "POST", body: {} }); showStyles(); } catch (e) { toast(e.message); } }
+async function approveStyle(id) {
+  try { await api(`/api/styles/${id}/approve`, { method: "POST", body: { pick: state.stylePick[id] || [] } }); delete state.stylePick[id]; await health(); toast("Frozen: films can use it now"); showStyles(); }
+  catch (e) { toast(e.message); }
+}
+async function deleteStyle(id) {
+  if (!confirm("Delete this style? Films already made in it keep their copy of the 3 images.")) return;
+  try { await api(`/api/styles/${id}`, { method: "DELETE" }); await health(); showStyles(); } catch (e) { toast(e.message); }
 }
 
 function showNew() {
@@ -389,7 +472,7 @@ function showNew() {
   const count = () => shortMeter($("#nScript").value, $("#wordCount"));
   $("#nScript").addEventListener("input", count);
   $("#sSpeed")?.addEventListener("input", count);
-  musicModeChanged(); engineChanged(); artChanged();
+  musicModeChanged(); engineChanged(); artChanged(); presetChanged();
 }
 async function createFilm(start) {
   try {
@@ -695,7 +778,7 @@ function tabSettings() {
     <h2>Settings</h2><div class="form">${settingsForm(info.settings || {})}</div>
     <div class="row"><button class="btn" onclick="saveSettings()">Save settings</button><span class="muted" style="font-size:12px">Look → re-run from style · voice/speed → from narrate · art style → re-run from style · rewrite → re-run from analyze · pacing → from storyboard · format/renderer/captions/volume → re-render · camera &amp; FX → re-run from timeline · music choice → Resume.</span></div>
   </div>`;
-  musicModeChanged(); engineChanged(); artChanged();
+  musicModeChanged(); engineChanged(); artChanged(); presetChanged();
   const count = () => shortMeter($("#eScript").value, $("#eCount"));
   $("#eScript").addEventListener("input", count); $("#sSpeed")?.addEventListener("input", count); count();
 }
