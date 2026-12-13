@@ -39,6 +39,8 @@
   .pitem:hover { background: var(--ink3); }
   .pitem.active { border-color: var(--red); background: var(--ink3); }
   .pitem .t { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .pitem .wt, .wtitle { font: 11px var(--mono); color: var(--dim); letter-spacing: .04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .wtitle { font-size: 12.5px; margin-bottom: 4px; }
   .pitem .m { font-size: 11px; color: var(--dim); display: flex; gap: 8px; align-items: center; margin-top: 2px; }
   .bar { height: 3px; background: var(--line); margin-top: 6px; }
   .bar i { display: block; height: 100%; background: var(--red); }
@@ -202,7 +204,7 @@ async function loadProjects() {
   const list = await api("/api/projects");
   $("#plist").innerHTML = list.length ? list.map((p) => `
     <div class="pitem ${p.id === state.current ? "active" : ""}" onclick="openProject('${p.id}')">
-      <div class="t">${esc(p.title)}</div>
+      ${p.aiTitle ? `<div class="wt" title="Working title">${esc(p.workingTitle)}</div><div class="t">${esc(p.aiTitle)}</div>` : `<div class="t">${esc(p.workingTitle)}</div>`}
       <div class="m">${p.running ? '<span class="pulse">● directing</span>' : ""}${p.hasFilm ? "🎬 film ready" : `${p.done}/${p.total} stages`}</div>
       <div class="bar"><i style="width:${(p.done / p.total) * 100}%"></i></div>
     </div>`).join("") : '<div class="muted" style="padding:8px;font-size:12px">No films yet.</div>';
@@ -572,9 +574,13 @@ function render() {
   const now = currentStage(info);
   const w = info.settings?.width ?? 1080, h = info.settings?.height ?? 1920;
   document.documentElement.style.setProperty("--ar", `${w} / ${h}`);
-  const title = info.bible?.title ?? info.id;
+  // your working title above the title the AI gave the film (until the script is analysed, only yours)
+  const aiTitle = info.bible?.title ?? null;
+  const working = info.workingTitle ?? info.id;
+  const title = aiTitle ?? working;
   const tabs = [["log", "Log"], ["settings", "Script & Settings"], ["cast", "Cast & World"], ["storyboard", `Storyboard${info.storyboard ? ` (${info.storyboard.shots.length})` : ""}`], ["film", "Film"]];
   $("#main").innerHTML = `
+    ${aiTitle ? `<div class="wtitle" title="Working title">${esc(working)}</div>` : ""}
     <h1>${esc(title)}</h1>
     <p class="logline">${esc(info.bible?.logline || (info.bible ? info.bible.genre : "Not analysed yet."))}</p>
     <div class="stages">${info.stages.map((s) => `<div class="stage ${s.done ? "done" : ""} ${s.stage === now ? "now" : ""}" title="${esc(DOING[s.stage] || s.stage)}">${LABEL[s.stage] || s.stage}${s.count && !s.done ? ` <span class="cnt">${s.count.done}/${s.count.total}</span>` : ""}</div>`).join("")}</div>

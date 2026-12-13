@@ -132,6 +132,7 @@ export function createStudio(opts: StudioOptions) {
     const files = await listFiles(dir);
     return {
       id,
+      workingTitle: await workingTitle(p, id),
       script: await p.readText("script.txt"),
       originalScript: p.has("script.original.txt") ? await p.readText("script.original.txt") : null,
       settings: await read("settings.json"),
@@ -174,6 +175,9 @@ export function createStudio(opts: StudioOptions) {
       const st = await production(e.name).status();
       out.push({
         id: e.name,
+        workingTitle: await workingTitle(p, e.name),
+        // the title the story analyst gave the film (null until the script was analysed)
+        aiTitle: bible?.title ?? null,
         title: bible?.title ?? e.name,
         done: st.filter((s) => s.done).length,
         total: st.length,
@@ -230,6 +234,9 @@ export function createStudio(opts: StudioOptions) {
         const id = uniqueId(root, slug(String(body.name || script.split(/\s+/).slice(0, 5).join(" "))));
         const p = await Project.create(projectDir(id), script);
         await p.writeJson("settings.json", pickSettings(body.settings));
+        // the folder name is a slug of it; keep what was typed to show above the AI's title
+        const typed = String(body.name ?? "").trim();
+        if (typed) await p.writeJson("meta.json", { workingTitle: typed.slice(0, 120) });
         if (body.start) start(id, "full production", (prod) => prod.run());
         return json(res, { id }, 201);
       }
@@ -498,6 +505,12 @@ function serveFile(req: http.IncomingMessage, res: http.ServerResponse, file: st
 }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "film";
+
+/** What you typed as working title when creating the film; older films (and untitled ones) show their folder name. */
+async function workingTitle(p: Project, id: string): Promise<string> {
+  const meta = p.has("meta.json") ? await p.readJson<{ workingTitle?: string }>("meta.json").catch(() => null) : null;
+  return meta?.workingTitle?.trim() || id;
+}
 
 function uniqueId(root: string, base: string) {
   let id = base;
