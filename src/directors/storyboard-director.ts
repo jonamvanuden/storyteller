@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { DeepInfra } from "../providers/deepinfra.js";
 import { CAMERA_PRESETS, EFFECTS, LOOP_ROLES, SHOT_TYPES, TRANSITIONS, StoryboardSchema, type Shot, type StoryBible, type Storyboard, type Style } from "../types.js";
-import { normalizeText } from "../util.js";
+import { normalizeText, pool } from "../util.js";
 import { getArtStyle } from "../styles.js";
 import { enforceBudget, shotBudget, type Pacing, type ShotBudget } from "./pacing.js";
 
@@ -71,8 +71,13 @@ export interface StoryboardOptions {
 
 /** About 3 minutes of narration at normal pacing; one storyboard call handles this reliably. */
 export const LONG_FORM_SHOTS = 40;
-/** About 2 minutes of narration per section: small enough output for one call, big enough to be a real sequence. */
-export const SECTION_WORDS = 300;
+/**
+ * About 1 minute of narration per section (~15 shots). Bigger sections (30+ shots, 5,000 output tokens) took DeepSeek
+ * 2-3 minutes each and more often dropped part of the text.
+ */
+export const SECTION_WORDS = 160;
+/** Sections directed at the same time. */
+export const SECTION_CONCURRENCY = 4;
 
 export async function storyboard(
   di: DeepInfra,
@@ -203,7 +208,7 @@ JSON shape:
 const SECTION_RULES = `
 LONG FORM — you are storyboarding ONE SECTION of a longer film, following the director's FILM PLAN.
 - The "narration" fields of YOUR shots must reproduce THIS SECTION's text VERBATIM, not the whole script.
-- Continue seamlessly from the PREVIOUS SHOTS: do not repeat their camera on your first shot, do not re-establish what was just shown.
+- Continue seamlessly from the previous section (its last lines are given): do not re-establish what was just shown.
 - Plant and pay off exactly the questions the plan gives this section.
 - "hook" only on the very first shot of the film. "cliffhanger" only on the very last shot of the film.
   Every other section ends on an "open" or "closeOpen" shot that leaves a question hanging.`;
@@ -293,41 +298,29 @@ async function longFormStoryboard(
     })
     .join("\n");
 
-  // Pass 2: each section in order, carrying the tail of the previous one
-  const all: Shot[] = [];
-  for (let i = 0; i < sections.length; i++) {
+  // Pass 2: the sections, several at a time. Each knows the plan and how the previous section ends and the next one
+  // begins; loops and camera seams are fixed up afterwards.
+  const lastLines = (t: string) => t.split(/(?<=[.!?…]["'”’)\]]*)\s+/).slice(-2).join(" ");
+  const firstLines = (t: string) => t.split(/(?<=[.!?…]["'”’)\]]*)\s+/).slice(0, 2).join(" ");
+  const parts = await pool(sections.map((_, i) => i), SECTION_CONCURRENCY, async (i) => {
     const section = sections[i]!;
     const silent = Math.max(0, Math.round((budget.silentMax * alloc[i]!) / budget.target));
-    const prev = all.slice(-3).map((s) => `- [${s.loop}] ${s.camera}, ${s.shotType}: ${s.visual}${s.narration ? ` — "${s.narration}"` : " (silent)"}`);
     const p = plan(i);
-    const user = [
+    const base = [
       ...context,
       `FILM PLAN:\n${planText}`,
       `YOU ARE STORYBOARDING SECTION ${i + 1} OF ${sections.length}.${i === 0 ? " It opens the film." : ""}${i === sections.length - 1 ? " It ends the film." : ""}`,
       p ? `THIS SECTION: ${p.beat} (${p.mood}). Plant: ${p.plant.join("; ") || "-"}. Pay off: ${p.payoff.join("; ") || "-"}.` : "",
-      `SHOT BUDGET FOR THIS SECTION: about ${alloc[i]} shots, at most ${silent} silent shots.`,
-      prev.length ? `PREVIOUS SHOTS (end of section ${i}):\n${prev.join("\n")}` : "",
+      i > 0 ? `PREVIOUS SECTION ENDS WITH: "${lastLines(sections[i - 1]!)}"` : "",
+      i < sections.length - 1 ? `NEXT SECTION BEGINS WITH: "${firstLines(sections[i + 1]!)}"` : "",
       `FULL SCRIPT (for context only):\n"""\n${script}\n"""`,
-      `THIS SECTION'S TEXT (storyboard exactly this):\n"""\n${section}\n"""`,
-    ]
-      .filter(Boolean)
-      .join("\n");
-
-    let lastErr: unknown;
-    let shots: Shot[] | null = null;
-    for (let attempt = 0; attempt < 2 && !shots; attempt++) {
-      const board = await di.chatJSON(system + SECTION_RULES, user, StoryboardSchema, { temperature: 0.8, label: `storyboard ${i + 1}/${sections.length}` });
-      try {
-        shots = sanitize(board, section, bible, log).shots;
-      } catch (e) {
-        lastErr = e;
-        log(`  retrying storyboard section ${i + 1}: ${(e as Error).message}`);
-      }
-    }
-    if (!shots) throw lastErr;
-    all.push(...fixSectionLoops(shots, i, sections.length));
+    ];
+    const label = `storyboard ${i + 1}/${sections.length}`;
+    const shots = await directSection(di, system + SECTION_RULES, base, section, alloc[i]!, silent, bible, label, log);
     log(`  section ${i + 1}/${sections.length}: ${shots.length} shots`);
-  }
+    return fixSectionLoops(shots, i, sections.length);
+  });
+  const all = fixCameraSeams(parts);
 
   const clean = sanitize({ shots: all }, script, bible, log);
   return { shots: enforceBudget(clean.shots, budget, log) };
@@ -346,4 +339,106 @@ function wordCoverage(wanted: string, told: string) {
     }
   }
   return words.length ? hit / words.length : 1;
+}
+
+/** Never the same camera on two shots in a row, also where two separately directed sections meet. */
+export function fixCameraSeams(parts: Shot[][]): Shot[] {
+  const out: Shot[] = [];
+  for (const part of parts) {
+    part.forEach((s, j) => {
+      const prev = out.at(-1);
+      if (j === 0 && prev && prev.camera === s.camera) {
+        const alt = CAMERA_PRESETS.find((c) => c !== prev.camera && c !== "static" && c !== part[1]?.camera) ?? "slowPushIn";
+        out.push({ ...s, camera: alt });
+      } else out.push(s);
+    });
+  }
+  return out;
+}
+
+/** Splits text into two halves at a sentence end near the middle (for a section the director keeps dropping). */
+export function halves(text: string): [string, string] | null {
+  const sentences = text.split(/(?<=[.!?…]["'”’)\]]*)\s+/).filter(Boolean);
+  if (sentences.length < 2) return null;
+  const total = wordCount(text);
+  let acc = 0;
+  let cut = 1;
+  for (let k = 0; k < sentences.length - 1; k++) {
+    acc += wordCount(sentences[k]!);
+    cut = k + 1;
+    if (acc >= total / 2) break;
+  }
+  return [sentences.slice(0, cut).join(" "), sentences.slice(cut).join(" ")];
+}
+
+/** Last resort so a film never stalls on the storyboard: two sentences per shot, the text itself as the picture. */
+export function plainShots(text: string, bible: StoryBible): Shot[] {
+  const sentences = text.split(/(?<=[.!?…]["'”’)\]]*)\s+/).filter(Boolean);
+  const cams = ["slowPushIn", "panLeft", "slowPullOut", "panRight", "drift"] as const;
+  const out: Shot[] = [];
+  for (let k = 0; k < sentences.length; k += 2) {
+    const narration = sentences.slice(k, k + 2).join(" ");
+    out.push(
+      StoryboardSchema.parse({
+        shots: [{ id: "x", narration, visual: `Illustrate this moment: ${narration}`, characters: bible.characters.filter((c) => narration.toLowerCase().includes(c.name.toLowerCase())).map((c) => c.id), shotType: "medium", camera: cams[(k / 2) % cams.length], effects: [], transition: "cut", minDuration: 2, loop: "open", question: "" }],
+      }).shots[0]!,
+    );
+  }
+  return out;
+}
+
+/**
+ * Directs one section: a try, a second try that is told what it dropped, then the section is split in two halves
+ * (smaller output, which the director gets right far more often), and at the very bottom plain shots, so a long
+ * film can never stall here. While a call runs, a line every 45 s shows it is still working.
+ */
+async function directSection(
+  di: DeepInfra,
+  system: string,
+  base: string[],
+  text: string,
+  shotBudget: number,
+  silent: number,
+  bible: StoryBible,
+  label: string,
+  log: (m: string) => void,
+  depth = 0,
+): Promise<Shot[]> {
+  let note = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const user = [
+      ...base,
+      `SHOT BUDGET FOR THIS SECTION: about ${shotBudget} shots, at most ${silent} silent shots.`,
+      `THIS SECTION'S TEXT (storyboard exactly this):\n"""\n${text}\n"""`,
+      note,
+    ]
+      .filter(Boolean)
+      .join("\n");
+    const t0 = Date.now();
+    const beat = setInterval(() => log(`    … ${label}: still directing (${Math.round((Date.now() - t0) / 1000)}s)`), 45_000);
+    (beat as { unref?: () => void }).unref?.();
+    try {
+      const board = await di.chatJSON(system, user, StoryboardSchema, { temperature: 0.8, label: attempt ? `${label} (retry)` : label });
+      return sanitize(board, text, bible, log).shots;
+    } catch (e) {
+      const msg = (e as Error).message;
+      log(`  ↻ ${label}: ${msg}`);
+      note = /dropped too much/.test(msg)
+        ? "IMPORTANT: your previous storyboard of this section left out part of its text. EVERY sentence of THIS SECTION'S TEXT must appear in a narration field, in order, word for word. Use fewer, longer shots if needed."
+        : "";
+    } finally {
+      clearInterval(beat);
+    }
+  }
+  const split = depth < 2 ? halves(text) : null;
+  if (split) {
+    log(`  ↪ ${label}: splitting it in two smaller halves`);
+    const half = Math.max(2, Math.round(shotBudget / 2));
+    const [a, b] = await Promise.all(
+      split.map((t, k) => directSection(di, system, base, t, half, Math.round(silent / 2), bible, `${label}${k ? "b" : "a"}`, log, depth + 1)),
+    );
+    return [...a!, ...b!];
+  }
+  log(`  ⚠ ${label}: the director kept dropping text; using plain shots for these lines`);
+  return plainShots(text, bible);
 }

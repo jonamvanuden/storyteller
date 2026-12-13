@@ -95,10 +95,12 @@ describe("fixSectionLoops", () => {
 });
 
 describe("long-form storyboard", () => {
-  it("plans the film once, then storyboards each section in order with the previous shots", async () => {
+  it("plans the film once, then storyboards every section (several at a time) knowing where it sits", async () => {
     const { di, labels, users } = fakeDirector();
+    const n = splitSections(LONG).length; // ~1 minute of narration per section
+    expect(n).toBe(6);
     const board = await storyboard(di, LONG, bible, style, { pacing: "normal" });
-    expect(labels).toEqual(["storyboard plan", "storyboard 1/3", "storyboard 2/3", "storyboard 3/3"]);
+    expect(labels).toEqual(["storyboard plan", ...Array.from({ length: n }, (_, i) => `storyboard ${i + 1}/${n}`)]);
     expect(StoryboardSchema.safeParse(board).success).toBe(true);
     expect(normalizeText(board.shots.map((s) => s.narration).join(" "))).toBe(normalizeText(LONG));
     expect(board.shots.map((s) => s.id)).toEqual(board.shots.map((_, i) => `shot_${String(i + 1).padStart(3, "0")}`));
@@ -106,18 +108,23 @@ describe("long-form storyboard", () => {
     expect(loops[0]).toBe("hook");
     expect(loops.at(-1)).toBe("cliffhanger");
     expect(loops.filter((l) => l === "hook" || l === "cliffhanger").length).toBe(2);
-    // sections 2 and 3 see the plan and the tail of the previous section
-    expect(users[1]).not.toContain("PREVIOUS SHOTS");
-    expect(users[2]).toContain("PREVIOUS SHOTS (end of section 1)");
+    // every section sees the plan and how its neighbours end / begin
+    expect(users[1]).not.toContain("PREVIOUS SECTION ENDS WITH");
+    expect(users[1]).toContain("NEXT SECTION BEGINS WITH");
+    expect(users[2]).toContain("PREVIOUS SECTION ENDS WITH");
     expect(users[2]).toContain("THIS SECTION: beat 2 (tense). Plant: q2. Pay off: q1.");
-    expect(users[3]).toContain("It ends the film.");
+    expect(users[n]).toContain("It ends the film.");
+    expect(users[n]).not.toContain("NEXT SECTION BEGINS WITH");
+    // never the same camera across a section seam (the fake director uses "drift" everywhere)
+    // each section here is 15 sentences = 8 shots from the fake director, so seams sit at 8, 16, ...
+    for (let k = 8; k < board.shots.length; k += 8) expect(board.shots[k]!.camera).not.toBe(board.shots[k - 1]!.camera);
   });
 
   it("still storyboards when the plan fails", async () => {
     const { di, labels } = fakeDirector({ planFails: true });
     const logs: string[] = [];
     const board = await storyboard(di, LONG, bible, style, { pacing: "normal" }, (m) => logs.push(m));
-    expect(labels.filter((l) => l.startsWith("storyboard ") && l !== "storyboard plan").length).toBe(3);
+    expect(labels.filter((l) => l.startsWith("storyboard ") && l !== "storyboard plan").length).toBe(splitSections(LONG).length);
     expect(normalizeText(board.shots.map((s) => s.narration).join(" "))).toBe(normalizeText(LONG));
     expect(logs.some((l) => l.includes("film plan failed"))).toBe(true);
   });
@@ -127,5 +134,45 @@ describe("long-form storyboard", () => {
     const short = LONG.split("\n\n")[0]!; // 180 words → well under the long-form threshold
     await storyboard(di, short, bible, style, { pacing: "normal" }).catch(() => {});
     expect(labels).toEqual(["storyboard"]);
+  });
+});
+
+describe("long-form storyboard never stalls on a section", () => {
+  /** A director that drops text on the big section, but gets the halves right. */
+  function droppingDirector(dropWhenOver: number) {
+    const labels: string[] = [];
+    const notes: boolean[] = [];
+    const di = {
+      async chatJSON(_s: string, user: string, schema: any, o: { label?: string }) {
+        labels.push(o.label ?? "");
+        if (o.label === "storyboard plan") throw new Error("no plan");
+        notes.push(user.includes("EVERY sentence of THIS SECTION'S TEXT must appear"));
+        const text = user.split(`THIS SECTION'S TEXT (storyboard exactly this):\n"""\n`)[1]!.split(`\n"""`)[0]!;
+        const sentences = text.split(/(?<=\.)\s+/);
+        const keep = sentences.length > dropWhenOver ? sentences.slice(0, Math.floor(sentences.length / 2)) : sentences; // drops half
+        return schema.parse({ shots: keep.map((n) => ({ id: "x", narration: n, visual: "p", characters: [], shotType: "medium", camera: "drift", effects: [], transition: "cut", minDuration: 2, loop: "open" })) });
+      },
+    };
+    return { di: di as any, labels, notes };
+  }
+
+  it("retries with a note on what was dropped, then splits the section in halves", async () => {
+    const { di, labels, notes } = droppingDirector(8); // sections of 15 sentences fail, halves (7-8) pass
+    const logs: string[] = [];
+    const board = await storyboard(di, LONG, bible, style, { pacing: "normal" }, (m) => logs.push(m));
+    expect(normalizeText(board.shots.map((s) => s.narration).join(" "))).toBe(normalizeText(LONG));
+    expect(labels).toContain("storyboard 1/6 (retry)");
+    expect(labels).toContain("storyboard 1/6a");
+    expect(labels).toContain("storyboard 1/6b");
+    expect(notes.some(Boolean)).toBe(true); // the retry was told what it dropped
+    expect(logs.some((l) => l.includes("splitting it in two smaller halves"))).toBe(true);
+  });
+
+  it("falls back to plain shots when even the halves fail, instead of hanging or giving up", async () => {
+    const { di } = droppingDirector(0); // drops half of everything, always
+    const logs: string[] = [];
+    const board = await storyboard(di, LONG, bible, style, { pacing: "normal" }, (m) => logs.push(m));
+    expect(normalizeText(board.shots.map((s) => s.narration).join(" "))).toBe(normalizeText(LONG));
+    expect(logs.some((l) => l.includes("using plain shots for these lines"))).toBe(true);
   });
 });
