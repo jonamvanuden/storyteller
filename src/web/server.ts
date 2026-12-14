@@ -283,7 +283,7 @@ export function createStudio(opts: StudioOptions) {
       if (action === "events" && method === "GET") {
         res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
         const j = job(id);
-        res.write(`event: hello\ndata: ${JSON.stringify({ logs: j.logs.slice(-300), running: j.running, task: j.task })}\n\n`);
+        res.write(`event: hello\ndata: ${JSON.stringify({ logs: j.logs.slice(), running: j.running, task: j.task })}\n\n`);
         j.listeners.add(res);
         const ping = setInterval(() => res.write(": ping\n\n"), 20000);
         req.on("close", () => {

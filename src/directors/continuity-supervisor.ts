@@ -8,7 +8,7 @@ import { getArtStyle } from "../styles.js";
 import type { PanelMode } from "../prompts.js";
 import type { Shot } from "../types.js";
 import { drawPanelWith, repairPanel, shotCast, styleAnchor, type PanelContext } from "./panel-artist.js";
-import { applyHookConcept, hookIssues, hookMerit, HookAssessmentSchema, HOOK_CONCEPT_COUNT, HOOK_POLISH_COUNT, planHookConcepts, rankHookImages, type HookAssessment, type HookConcept } from "./hook-director.js";
+import { applyHookConcept, hookIssues, hookMerit, HOOK_MIN, HookAssessmentSchema, HOOK_CONCEPT_COUNT, HOOK_POLISH_COUNT, planHookConcepts, rankHookImages, type HookAssessment, type HookConcept } from "./hook-director.js";
 
 export const ISSUE_CODES = [
   "style_mismatch",
@@ -76,6 +76,23 @@ export type RepairStrategy = "initial" | "recheck" | "redraw" | "repair" | "refr
 
 export function evaluateHook(raw: z.infer<typeof HookReviewSchema>, threshold = 8): Review {
   return evaluatePanel({ ...raw, issues: [...raw.issues, ...hookIssues(raw)] }, threshold);
+}
+
+/** Log the software's decision separately from the model's raw response. */
+export function panelDecision(review: Review, threshold: number): string {
+  const min = Math.max(8, threshold);
+  const gates = (actual: Record<string, number> | undefined, required: Record<string, number>) =>
+    Object.entries(required).map(([name, value]) => `${name}=${actual?.[name] ?? "missing"}/10 (min ${value}) ${(actual?.[name] ?? -1) >= value ? "PASS" : "FAIL"}`).join("; ");
+  return [
+    review.pass ? "ACCEPTED / eligible" : "REJECTED",
+    `overall=${review.score}/10 (min ${min}) ${review.score >= min ? "PASS" : "FAIL"}`,
+    "Issues: " + (review.issues.join(", ") || "none"),
+    "Technical gates: " + gates(review.criteria, CRITERIA_MIN),
+    ...(review.hookCriteria ? ["Hook gates: " + gates(review.hookCriteria, HOOK_MIN), "Visible evidence: " + review.visibleEvidence, "Generic premise: " + review.genericPremise + "; missing evidence: " + review.missingPremiseEvidence] : []),
+    "Reviewer: " + review.notes,
+    "Suggested correction: " + review.fix,
+    "Alternative visual: " + (review.redraw || "(none)"),
+  ].join("\n");
 }
 
 export interface Attempt {
@@ -246,6 +263,7 @@ export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot, opts: R
     }
     const strategy: RepairStrategy = number === 1 ? (rechecking ? "recheck" : "initial") : plan!.strategy;
     const a: Attempt = { attempt: number, mode: plan?.mode ?? (chars.length ? "sheet" : "text"), strategy, file: out, fix: plan?.fix, review: null };
+    log(`[QA ${shot.id} attempt ${number}] ${strategy} · mode=${a.mode} · candidate=${out}\nRepair instructions: ${plan?.fix || "(initial / recheck)"}\nAlternative visual: ${plan?.visual || "(original)"}${plan?.source ? "\nRepair source: " + plan.source.file : ""}`);
     await project.remove(out);
     try {
       if (strategy === "recheck") await project.write(out, await fs.readFile(project.p(final)));
@@ -278,13 +296,14 @@ export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot, opts: R
     }
     attempts.push(a);
     const r = a.review;
+    log(`[QA ${shot.id} attempt ${number}] ${r ? panelDecision(r, cfg.qaThreshold) : "UNVERIFIED: " + a.error}`);
     if (r?.pass) {
       log("  ✓ " + shot.id + ": " + (number > 1 ? "fixed on attempt " + number + " (score " + r.score + ")" : "art check passed (" + r.score + "/10)"));
       break;
     }
     if (!r) break;
     if (n + 1 < budget) log("  ↻ " + shot.id + ": " + (r.issues.join(", ") || "low criterion score") + " (score " + r.score + ") → escalating repair");
-    if (r.notes) log("     reviewer: " + r.notes.slice(0, 140));
+
   }
 
   const passed = attempts.find((a) => a.review?.pass);
@@ -363,6 +382,7 @@ export async function drawHookTournament(ctx: PanelContext, original: Shot, opts
     const number = offset + n + 1;
     const out = "shots/.qa/" + original.id + "-a" + number + ".png";
     const a: Attempt = { attempt: number, mode: shot.characters.length ? "sheet" : "text", strategy, concept, file: out, fix, review: null };
+    log(`[QA ${original.id} attempt ${number}] ${strategy} · candidate=${out}\nConcept: ${concept.approach}\nVisual: ${concept.visual}\nRequired evidence: ${concept.evidence}\nRepair instructions: ${fix}${source ? "\nRepair source: " + source.file : ""}`);
     await project.remove(out);
     try {
       if (existing) await project.write(out, await fs.readFile(project.p(final)));
@@ -390,6 +410,7 @@ export async function drawHookTournament(ctx: PanelContext, original: Shot, opts
       }
     }
     attempts.push(a);
+    log(`[QA ${original.id} attempt ${number}] ${a.review ? panelDecision(a.review, cfg.qaThreshold) : "UNVERIFIED: " + a.error}`);
     log("  🎯 hook " + a.attempt + " [" + concept.approach + "/" + strategy + "]: " +
       (a.review ? (a.review.pass ? "eligible" : "rejected (" + (a.review.issues.join(", ") || "low criteria") + ")") + " · hook merit " + hookMerit(a.review.hookCriteria) : "unverified"));
     if (!a.review) break; // an unavailable judge cannot be fixed by more drawings

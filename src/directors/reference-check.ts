@@ -101,6 +101,7 @@ export async function drawCheckedReference(
 
   for (let n = 0; n <= cfg.qaRetries; n++) {
     const out = `${qaDir}/${stem}-a${n + 1}.png`;
+    log(`[QA ${what} attempt ${n + 1}] candidate=${out}\nRepair instructions: ${fix || "(initial)"}`);
     await project.write(out, await draw(fix));
     const a: ReferenceAttempt = { attempt: n + 1, file: out, fix, review: null };
     attempts.push(a);
@@ -112,6 +113,7 @@ export async function drawCheckedReference(
       break;
     }
     const r = a.review;
+    log(`[QA ${what} attempt ${n + 1}] ${r.pass ? "ACCEPTED" : "REJECTED"} · overall=${r.score}/10 (min ${cfg.qaThreshold})\nIssues: ${r.issues.join(", ") || "none"}\nHard failures: ${r.hard.join(", ") || "none"}\nReviewer: ${r.notes}\nSuggested correction: ${r.fix}`);
     if (r.pass) {
       if (n > 0) log(`  ✓ ${what}: fixed on attempt ${n + 1} (score ${r.score})`);
       break;
@@ -127,7 +129,7 @@ export async function drawCheckedReference(
     }
     fix = [r.fix, r.issues.includes("multi_panel") ? ONE_IMAGE_FIX : ""].filter(Boolean).join(" ");
     log(`  ↻ ${what}: ${r.issues.join(", ") || "low score"} (score ${r.score}) → redrawing`);
-    if (r.notes) log(`     reviewer: ${r.notes.slice(0, 140)}`);
+
   }
 
   const score = (a: ReferenceAttempt) => (a.review ? a.review.score - (a.review.hard.length ? 5 : 0) : -1);
@@ -142,6 +144,7 @@ export async function drawCheckedReference(
     score: best.review?.score ?? null,
     attempts,
   };
+  log(`[QA ${what}] Selected attempt ${best.attempt}/${attempts.length} · ${best.review?.pass ? "passed" : best.review ? "below standard (existing reference fallback policy)" : "unverified (existing reference fallback policy)"}`);
   await project.writeJson(`${qaDir}/${stem}.json`, report);
   return report;
 }

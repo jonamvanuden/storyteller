@@ -31,6 +31,30 @@ export interface CallEvent {
   error?: string;
 }
 
+/** Text-only request snapshot. Never dump credentials, binary images or data URLs. */
+export function describePromptRequest(body: RequestInit["body"]): string {
+  const clean = (s: string) => s.replace(/data:[^,\s"]+;base64,[A-Za-z0-9+/=_-]+/g, "[embedded image omitted]");
+  if (typeof body === "string") {
+    try {
+      return JSON.stringify(JSON.parse(body), (key, value) => {
+        if (/^(authorization|api[_-]?key|token|b64_json)$/i.test(key)) return "[redacted]";
+        if (key === "image_url") return "[image supplied; see preceding label]";
+        return typeof value === "string" ? clean(value) : value;
+      }, 2);
+    } catch { return clean(body); }
+  }
+  if (body instanceof FormData) {
+    const fields: Record<string, unknown> = {};
+    const references: { field: string; bytes: number; type: string }[] = [];
+    body.forEach((value, key) => {
+      if (typeof value !== "string") references.push({ field: key, bytes: value.size, type: value.type });
+      else fields[key] = /^(authorization|api[_-]?key|token)$/i.test(key) ? "[redacted]" : clean(value);
+    });
+    return JSON.stringify({ ...fields, references }, null, 2);
+  }
+  return "[no text body]";
+}
+
 export interface ChatMessage {
   role: "system" | "user" | "assistant";
   content: string | ContentPart[];
@@ -90,6 +114,10 @@ export class DeepInfra {
     return this.runpod;
   }
   private stopped = false;
+  private traceSequence = 0;
+  private nextTrace(label: string) {
+    return "#" + String(++this.traceSequence).padStart(4, "0") + " " + label;
+  }
 
   /** Stop: no new API calls start; the one in flight finishes, then the run ends with StoppedError. */
   stop() {
@@ -125,20 +153,25 @@ export class DeepInfra {
     init: RequestInit,
     attempts = 4,
     target: { base: string; key: string; name: string; timeoutMs?: number; beforeRetry?: (attempt: number, err: unknown) => Promise<void> } = { base: this.cfg.baseUrl, key: this.cfg.apiKey, name: "DeepInfra" },
+    trace?: string,
   ): Promise<Response> {
     let lastErr: unknown;
     // every call has a time limit: a DeepInfra model that hangs (seen: an art check stuck 8 minutes) is cut off and retried
     const timeoutMs = target.timeoutMs ?? this.defaultTimeout(path);
     for (let i = 0; i < attempts; i++) {
       this.checkStopped();
+      const attempt = trace ? `[CALL ${trace} · HTTP attempt ${i + 1}/${attempts}]` : undefined;
+      if (attempt) this.onNote(attempt + " REQUEST · " + target.name + " " + path + "\n" + describePromptRequest(init.body));
       try {
         const res = await this.fetch(this.url(path, target.base), {
           ...init,
           ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
           headers: { ...(target.key ? { Authorization: `Bearer ${target.key}` } : {}), ...(init.headers ?? {}) },
         });
+        if (attempt) this.onNote(attempt + " HTTP " + res.status);
         if (res.ok) return res;
         const body = await res.text();
+        if (attempt) this.onNote(attempt + " ERROR BODY\n" + describePromptRequest(body));
         const err = new DeepInfraError(`${target.name} ${path} → HTTP ${res.status}: ${body.slice(0, 400)}`, res.status, body);
         if (res.status === 429 || res.status >= 500) {
           lastErr = err;
@@ -148,6 +181,7 @@ export class DeepInfra {
         throw err;
       } catch (e) {
         if (e instanceof StoppedError) throw e;
+        if (attempt && !(e instanceof DeepInfraError)) this.onNote(attempt + " ERROR " + (e as Error).message);
         if (e instanceof DeepInfraError && e.status < 500 && e.status !== 429) throw e;
         lastErr = e;
         if (i < attempts - 1) {
@@ -184,6 +218,7 @@ export class DeepInfra {
 
   async chat(messages: ChatMessage[], opts: { json?: boolean; temperature?: number; maxTokens?: number; model?: string; label?: string; kind?: "llm" | "vision"; timeoutMs?: number; attempts?: number } = {}) {
     const model = opts.model ?? this.cfg.llmModel;
+    const trace = this.nextTrace(opts.label ?? "chat");
     return this.timed(opts.kind ?? "llm", model, opts.label ?? "chat", async () => {
     const res = await this.request("/v1/openai/chat/completions", {
       method: "POST",
@@ -195,13 +230,15 @@ export class DeepInfra {
         max_tokens: opts.maxTokens ?? 8000,
         ...(opts.json ? { response_format: { type: "json_object" } } : {}),
       }),
-    }, opts.attempts ?? 4, { base: this.cfg.baseUrl, key: this.cfg.apiKey, name: "DeepInfra", timeoutMs: opts.timeoutMs });
+    }, opts.attempts ?? 4, { base: this.cfg.baseUrl, key: this.cfg.apiKey, name: "DeepInfra", timeoutMs: opts.timeoutMs }, trace);
     const data = (await res.json()) as {
       choices: { message: { content: string } }[];
       usage?: { prompt_tokens?: number; completion_tokens?: number; estimated_cost?: number };
     };
+    const output = data.choices?.[0]?.message?.content ?? "";
+    this.onNote(`[CALL ${trace}] MODEL RESPONSE\n${output}`);
     return {
-      value: data.choices?.[0]?.message?.content ?? "",
+      value: output,
       tokensIn: data.usage?.prompt_tokens,
       tokensOut: data.usage?.completion_tokens,
       cost: data.usage?.estimated_cost,
@@ -231,6 +268,7 @@ export class DeepInfra {
       } catch (e) {
         lastError = (e as Error).message;
       }
+      this.onNote(`[JSON VALIDATION ${opts.label ?? "chat"} · attempt ${i + 1}] REJECTED: ${lastError}`);
       messages.push({ role: "assistant", content: raw });
       messages.push({ role: "user", content: `That JSON was invalid (${lastError}). Return the corrected full JSON object.` });
     }
@@ -292,6 +330,7 @@ export class DeepInfra {
       } catch (e) {
         lastError = (e as Error).message;
       }
+      this.onNote(`[JSON VALIDATION ${opts.label ?? "vision"} · attempt ${i + 1}] REJECTED: ${lastError}`);
       messages.push({ role: "assistant", content: raw }, { role: "user", content: `Invalid JSON (${lastError}). Return only the corrected JSON object.` });
     }
     throw new Error(`vision model did not return valid JSON: ${lastError}`);
@@ -476,6 +515,7 @@ export class DeepInfra {
     // resolved after the wait: a run that fell back to DeepInfra must use the DeepInfra model name
     const model = modelOverride ?? this.cfg.imageModel;
     const t = this.imageTarget;
+    const trace = this.nextTrace(label);
     return this.imageCall(() =>
       this.timed("image", model, label, async () => {
         const res = await this.request(
@@ -483,8 +523,11 @@ export class DeepInfra {
           { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model, prompt, size, n: 1, response_format: "b64_json" }) },
           t.attempts,
           t,
+          trace,
         );
-        return { value: await this.decodeImage(await res.json()), note: this.cfg.imageProvider === "local" ? `${size} local` : size };
+        const value = await this.decodeImage(await res.json());
+        this.onNote(`[CALL ${trace}] IMAGE RESPONSE · ${value.length} bytes decoded`);
+        return { value, note: this.cfg.imageProvider === "local" ? `${size} local` : size };
       }),
     );
   }
@@ -500,7 +543,7 @@ export class DeepInfra {
     const t = this.imageTarget;
     try {
       return await this.imageCall(() =>
-        this.timed("edit", model, label, async () => ({ value: await this.editImageOnce(reference, prompt, size, model, t), note: size })),
+        this.timed("edit", model, label, async () => ({ value: await this.editImageOnce(reference, prompt, size, model, t, label), note: size })),
       );
     } catch (e) {
       if (e instanceof StoppedError) throw e;
@@ -508,7 +551,7 @@ export class DeepInfra {
       if (!fb || (fb === model && this.cfg.imageProvider !== "local")) throw e;
       // The fallback is a DeepInfra model (e.g. Kontext), also when the main images run locally.
       const cloud = { base: this.cfg.baseUrl, key: this.cfg.apiKey, name: "DeepInfra", editPath: "/v1/images/edits", attempts: 4 };
-      return await this.timed("edit", fb, `${label} (fallback)`, async () => ({ value: await this.editImageOnce(reference, prompt, fbSize(size), fb, cloud), note: fbSize(size) }));
+      return await this.timed("edit", fb, `${label} (fallback)`, async () => ({ value: await this.editImageOnce(reference, prompt, fbSize(size), fb, cloud, `${label} (fallback)`), note: fbSize(size) }));
     }
   }
 
@@ -517,7 +560,7 @@ export class DeepInfra {
     const model = this.cfg.editFallbackModel;
     if (!model) throw new Error("No quality escalation model configured");
     const cloud = { base: this.cfg.baseUrl, key: this.cfg.apiKey, name: "DeepInfra", editPath: "/v1/images/edits", attempts: 4 };
-    return this.imageCall(() => this.timed("edit", model, label, async () => ({ value: await this.editImageOnce(reference, prompt, fbSize(size), model, cloud), note: fbSize(size) })));
+    return this.imageCall(() => this.timed("edit", model, label, async () => ({ value: await this.editImageOnce(reference, prompt, fbSize(size), model, cloud, label), note: fbSize(size) })));
   }
 
   private async editImageOnce(
@@ -526,6 +569,7 @@ export class DeepInfra {
     size: string,
     model: string,
     t: { base: string; key: string; name: string; editPath: string; attempts: number; timeoutMs?: number; beforeRetry?: (attempt: number, err: unknown) => Promise<void> },
+    label: string,
   ): Promise<Buffer> {
     const form = new FormData();
     form.append("model", model);
@@ -536,8 +580,11 @@ export class DeepInfra {
     // several references are only sent to your own Klein server; DeepInfra gets the first (the main character)
     const refs = Array.isArray(reference) ? (t.name === "DeepInfra" ? reference.slice(0, 1) : reference) : [reference];
     refs.forEach((r, i) => form.append("image", new Blob([new Uint8Array(r)], { type: "image/png" }), `reference-${i + 1}.png`));
-    const res = await this.request(t.editPath, { method: "POST", body: form }, t.attempts, t);
-    return this.decodeImage(await res.json());
+    const trace = this.nextTrace(label);
+    const res = await this.request(t.editPath, { method: "POST", body: form }, t.attempts, t, trace);
+    const value = await this.decodeImage(await res.json());
+    this.onNote(`[CALL ${trace}] IMAGE RESPONSE · ${value.length} bytes decoded`);
+    return value;
   }
 
   /** b64 (DeepInfra) or a URL (some local servers). */
