@@ -530,6 +530,7 @@ export class Production {
         const out = await renderTimeline(p, tl, {
           motion: getArtStyle(tl.artStyle).stepped ? "stepped" : this.cfg.motion,
           captions: this.cfg.captions,
+          titleCard: this.cfg.titleCard,
           musicVolume: this.cfg.musicVolume,
           concurrency: this.cfg.concurrency,
           supersample: 2,

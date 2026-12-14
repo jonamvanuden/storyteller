@@ -47,7 +47,7 @@ Options
   --max-shots <n>          hard cap on the number of shots
   --rewrite                rewrite the script into hook / open-loop / cliffhanger format first (original kept)
   --engine ffmpeg          simple fast renderer instead of Remotion (default: remotion)
-  --no-title               no title stamp at the start
+  --no-title               disable the opening narration overlay
   --stepped                limited-animation "manga" camera (ffmpeg engine)
   --no-captions            don't burn narration captions
   --no-qa                  skip the continuity supervisor (vision check + redraw of off-style panels)

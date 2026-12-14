@@ -4,10 +4,13 @@ import type { Project } from "../project.js";
 import type { CameraPreset, Timeline, TimelineShot } from "../types.js";
 import { ffmpeg } from "./ffmpeg.js";
 import { pool } from "../util.js";
+import { openingFontSize, resolveOpener } from "../remotion/opener.js";
 
 export interface RenderOptions {
   motion: "smooth" | "stepped";
   captions: boolean;
+  /** Keep the persisted titleCard flag: it now enables only the opening narration. */
+  titleCard?: boolean;
   musicVolume: number;
   concurrency: number;
   /** Upscale factor before zoompan; higher = smoother camera, slower render. */
@@ -33,8 +36,8 @@ export async function renderTimeline(project: Project, tl: Timeline, opts: Rende
 
   const out = "renders/film.mp4";
   const vf: string[] = [];
-  if (opts.captions && tl.shots.some((s) => s.caption)) {
-    await project.write("renders/captions.ass", buildAss(tl));
+  if ((opts.captions && tl.shots.some((s) => s.caption)) || (opts.titleCard && resolveOpener(tl))) {
+    await project.write("renders/captions.ass", buildAss(tl, opts));
     vf.push("subtitles=captions.ass");
   }
 
@@ -185,7 +188,9 @@ export function effectFilters(shot: TimelineShot, fps: number): string[] {
   return f;
 }
 
-export function buildAss(tl: Timeline): string {
+export function buildAss(tl: Timeline, opts: Pick<RenderOptions, "captions" | "titleCard"> = { captions: true }): string {
+  const opener = opts.titleCard ? resolveOpener(tl) : undefined;
+  const openingSize = openingFontSize(tl.width, tl.height, opener ?? "");
   const size = Math.round(Math.min(tl.width, tl.height) * 0.052);
   const marginV = Math.round(tl.height * (tl.height > tl.width ? 0.16 : 0.08));
   const marginH = Math.round(tl.width * 0.08);
@@ -199,17 +204,30 @@ ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Narrator,DejaVu Sans,${size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,${Math.max(3, Math.round(size / 9))},0,2,${marginH},${marginH},${marginV},1
+Style: Opening,DejaVu Sans,${openingSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,${Math.max(3, Math.round(openingSize / 9))},0,8,${marginH},${marginH},${Math.round(tl.height * 0.06)},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 `;
-  const lines = tl.shots
-    .filter((s) => s.caption)
-    .map((s) => {
-      const text = s.caption.replace(/\r?\n/g, " ").replace(/[{}]/g, "");
-      return `Dialogue: 0,${assTime(s.start + 0.05)},${assTime(s.start + s.duration - 0.1)},Narrator,,0,0,0,,${text}`;
+  const lines: string[] = [];
+  if (opener && tl.shots[0]) {
+    // Match the first clip's rounded frame count. Round down to ASS centiseconds so
+    // the opening event can never leak onto the first frame of shot 2.
+    const firstFrames = Math.max(1, Math.round(tl.shots[0].duration * tl.fps));
+    const end = Math.floor(firstFrames * 100 / tl.fps + 1e-8) / 100;
+    lines.push(`Dialogue: 0,0:00:00.00,${assTime(end)},Opening,,0,0,0,,${assText(opener.toUpperCase())}`);
+  }
+  if (opts.captions) {
+    tl.shots.forEach((s, i) => {
+      if (!s.caption || (opts.titleCard && i === 0)) return;
+      lines.push(`Dialogue: 0,${assTime(s.start + 0.05)},${assTime(s.start + s.duration - 0.1)},Narrator,,0,0,0,,${assText(s.caption)}`);
     });
+  }
   return head + lines.join("\n") + "\n";
+}
+
+function assText(text: string) {
+  return text.replace(/\r?\n/g, " ").replace(/[{}]/g, "");
 }
 
 function assTime(t: number) {

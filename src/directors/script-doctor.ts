@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { firstSentence } from "../remotion/opener.js";
 import type { DeepInfra } from "../providers/deepinfra.js";
 
 const SYSTEM = `You are a script doctor for addictive short-form narrated drama (YouTube Shorts / TikTok story channels).
@@ -63,11 +64,7 @@ export interface HookResult {
   after: string;
 }
 
-export function firstSentence(text: string) {
-  const t = text.trim();
-  const m = t.match(/^[\s\S]*?[.!?…]["”’)]?(?=\s|$)/);
-  return (m ? m[0] : t.split("\n")[0] ?? t).trim();
-}
+export { firstSentence } from "../remotion/opener.js";
 
 export async function sharpenHook(di: DeepInfra, script: string): Promise<HookResult> {
   const before = firstSentence(script);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Production } from "../src/pipeline.js";
@@ -42,8 +42,21 @@ describe("full production with a fake DeepInfra", () => {
     expect(probe(out!, "stream=codec_type")).toContain("audio");
     expect(readFileSync(path.join(dir, "renders/captions.ass"), "utf8")).toContain("not a single human");
 
-    // resumable: nothing is re-generated
+    // A render-only rebuild of a pre-opener project must not rewrite timeline or call any AI.
+    delete tl.opener;
+    const timelineFile = path.join(dir, "timeline.json");
+    const legacy = JSON.stringify(tl);
+    writeFileSync(timelineFile, legacy);
     const before = { ...calls, chat: [...calls.chat] };
+    await prod.run({ from: "render" });
+    expect(calls).toEqual(before);
+    expect(readFileSync(timelineFile, "utf8")).toBe(legacy);
+    const firstEvent = readFileSync(path.join(dir, "renders/captions.ass"), "utf8").match(/^Dialogue:.*$/m);
+    expect(firstEvent?.[0]).toContain("0:00:00.00");
+    expect(firstEvent?.[0]).toContain("Opening");
+    expect(firstEvent?.[0]).toContain(tl.shots[0]!.caption.toUpperCase());
+
+    // resumable: nothing is re-generated
     await prod.run();
     expect(calls.gen).toBe(before.gen);
     expect(calls.chat).toHaveLength(3);

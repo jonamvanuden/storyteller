@@ -1,4 +1,4 @@
-import { captionAfterOpener } from "./opener.js";
+import { openingFontSize, resolveOpener } from "./opener.js";
 import React from "react";
 import { AbsoluteFill, Audio, interpolate, Sequence, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import type { Timeline } from "../types.js";
@@ -21,6 +21,7 @@ const clamp = { extrapolateLeft: "clamp", extrapolateRight: "clamp" } as const;
 export const Film: React.FC<FilmProps> = ({ timeline, captions, music, musicVolume, titleCard }) => {
   const { fps } = useVideoConfig();
   const { shots, total } = layout(timeline);
+  const opener = titleCard ? resolveOpener(timeline) : undefined;
   const mono = (timeline.colorMode ?? "monochrome") !== "color";
   const art = getArtStyle(timeline.artStyle);
   const accent = timeline.accentColor;
@@ -55,17 +56,15 @@ export const Film: React.FC<FilmProps> = ({ timeline, captions, music, musicVolu
       {music && <Audio src={staticFile(music)} loop volume={musicVol} />}
       {captions &&
         shots.map((l) =>
-          captionText(l, titleCard ? timeline.opener : undefined) ? (
+          l.shot.caption && !(titleCard && l.from === 0) ? (
             <Sequence key={`c${l.shot.id}`} from={l.from} durationInFrames={l.frames} name={`caption ${l.shot.id}`}>
-              <Caption l={l} text={captionText(l, titleCard ? timeline.opener : undefined)} accent={accent} variant={art.caption} />
+              <Caption l={l} text={l.shot.caption} accent={accent} variant={art.caption} />
             </Sequence>
           ) : null,
         )}
-      {titleCard && (timeline.opener || timeline.title || timeline.hook) && (
-        // opening line + hook question: fully readable from frame 0 (the preview frame) for the whole first shot.
-        // The first narration line, not the story's title: a scroller doesn't know the title, the line is the hook.
-        <Sequence from={0} durationInFrames={Math.min(total, Math.max(Math.round(fps * 2.8), shots[0]?.frames ?? 0))} name="title">
-          <TitleCard title={timeline.opener ?? timeline.title} hook={timeline.hook} accent={accent} variant={art.caption} />
+      {opener && shots[0] && (
+        <Sequence from={0} durationInFrames={shots[0].frames} name="opening narration">
+          <OpeningOverlay text={opener} accent={accent} variant={art.caption} />
         </Sequence>
       )}
     </AbsoluteFill>
@@ -93,11 +92,6 @@ function captionLook(v: CaptionStyle, size: number, accent?: string): React.CSSP
     default:
       return { background: "#fbfaf6", color: "#0b0b0b", border: `${b}px solid #0b0b0b`, boxShadow: `${size / 4}px ${size / 4}px 0 ${accent ?? "#0b0b0b"}`, fontFamily: '"Segoe UI", "Helvetica Neue", Arial, sans-serif', fontWeight: 700 };
   }
-}
-
-/** Shot 1 shows the opening line at the top, so its caption leaves that sentence out. */
-function captionText(l: ShotLayout, opener: string | undefined) {
-  return l.from === 0 ? captionAfterOpener(l.shot.caption, opener) : l.shot.caption;
 }
 
 const Caption: React.FC<{ l: ShotLayout; text: string; accent?: string; variant: CaptionStyle }> = ({ l, text, accent, variant }) => {
@@ -140,22 +134,15 @@ const Caption: React.FC<{ l: ShotLayout; text: string; accent?: string; variant:
   );
 };
 
-const TitleCard: React.FC<{ title?: string; hook?: string; accent?: string; variant: CaptionStyle }> = ({ title, hook, accent, variant }) => {
-  const f = useCurrentFrame();
-  const { fps, width: w, height: h, durationInFrames } = useVideoConfig();
-  // fully there at frame 0 (it is the thumbnail); only a small punch-in settles over the first frames
-  const settle = spring({ frame: f, fps, config: { damping: 12, stiffness: 260 } });
-  const out = interpolate(f, [durationInFrames - 8, durationInFrames], [1, 0], clamp);
-  // a whole sentence must still fit the calm top of the frame: shrink with length (2-word titles stay big)
-  const chars = (title ?? "").length;
-  const size = Math.round(Math.min(w, h) * (chars <= 24 ? 0.085 : Math.max(0.05, 0.085 * Math.sqrt(24 / chars))));
-  const hookSize = Math.round(Math.min(w, h) * 0.062);
+/** One static, fully readable narration overlay from the first through the last frame of shot 1. */
+const OpeningOverlay: React.FC<{ text: string; accent?: string; variant: CaptionStyle }> = ({ text, accent, variant }) => {
+  const { width: w, height: h } = useVideoConfig();
+  const size = openingFontSize(w, h, text);
   return (
-    <AbsoluteFill style={{ justifyContent: "flex-start", alignItems: "center", opacity: out, gap: size * 0.35 }}>
-      {title && <div
+    <AbsoluteFill style={{ justifyContent: "flex-start", alignItems: "center", pointerEvents: "none" }}>
+      <div data-overlay="opening-narration"
         style={{
           marginTop: h * (h > w ? 0.06 : 0.05),
-          transform: `scale(${1.08 - 0.08 * settle}) rotate(-3deg)`,
           background: variant === "comic" ? "#e2322b" : variant === "storybook" ? "rgba(255,250,238,0.95)" : variant === "anime" ? "rgba(10,12,24,0.8)" : variant === "clean" ? "#fff" : "#0b0b0b",
           color: variant === "storybook" ? "#3b2a1a" : variant === "clean" ? "#111" : variant === "comic" ? "#ffe14d" : "#fbfaf6",
           border: variant === "clean" ? `${size / 12}px solid #111` : undefined,
@@ -168,34 +155,15 @@ const TitleCard: React.FC<{ title?: string; hook?: string; accent?: string; vari
           letterSpacing: size * 0.06,
           textTransform: "uppercase",
           borderBottom: `${size / 7}px solid ${accent ?? "#e2322b"}`,
-          maxWidth: w * 0.9,
+          maxWidth: w * 0.88,
+          boxSizing: "border-box",
+          overflowWrap: "anywhere",
           textAlign: "center",
           lineHeight: 1.05,
         }}
       >
-        {title}
-      </div>}
-      {hook && (
-        <div
-          style={{
-            marginTop: title ? 0 : h * (h > w ? 0.06 : 0.05),
-            maxWidth: w * 0.88,
-            padding: `${hookSize * 0.25}px ${hookSize * 0.5}px`,
-            background: accent ?? "#e2322b",
-            color: "#fff",
-            fontFamily: '"Arial Black", Impact, "Segoe UI", sans-serif',
-            fontWeight: 900,
-            fontSize: hookSize,
-            lineHeight: 1.08,
-            textAlign: "center",
-            textTransform: "uppercase",
-            textShadow: "0 2px 0 rgba(0,0,0,.45)",
-            transform: `scale(${1.08 - 0.08 * settle}) rotate(2deg)`,
-          }}
-        >
-          {hook}
-        </div>
-      )}
+        {text}
+      </div>
     </AbsoluteFill>
   );
 };

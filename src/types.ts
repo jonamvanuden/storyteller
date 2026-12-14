@@ -193,7 +193,7 @@ export interface Timeline {
   shots: TimelineShot[];
   music: string | null;
   title?: string;
-  /** The hook question shown big over the first shot, from frame 0. */
+  /** Legacy storyboard hook metadata; not rendered as a separate overlay. */
   hook?: string;
   /** The film's first narration sentence, shown big at the top of shot 1 from frame 0 (instead of the story title). */
   opener?: string;
