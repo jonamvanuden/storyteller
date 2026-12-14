@@ -87,6 +87,10 @@ export interface StorytellerConfig {
   musicVolume: number;
   /** Text-to-music model on DeepInfra. */
   musicModel: string;
+  /** Where the AI score is composed: "local" (ACE-Step 1.5 in ComfyUI via your Klein server) or "deepinfra" (paid). */
+  musicProvider: "local" | "deepinfra";
+  /** The local music server (the serverless_klein4b server on your PC; same address as the images by default). */
+  musicBaseUrl: string;
   /** Optional steer for the AI score, e.g. "lo-fi piano", "taiko drums and synths". */
   musicHint: string | null;
   /** Art style: manga | stick | comic | anime | storybook | noir | pixel | custom (see styles.ts). */
@@ -196,6 +200,11 @@ export function imageServerUrls(env: NodeJS.ProcessEnv = process.env) {
   };
 }
 
+/** Where AI scores are composed when the film doesn't say: STORYTELLER_MUSIC_PROVIDER, else your PC (ACE-Step in ComfyUI). */
+export function defaultMusicProvider(env: NodeJS.ProcessEnv = process.env): "local" | "deepinfra" {
+  return env.STORYTELLER_MUSIC_PROVIDER?.trim() === "deepinfra" ? "deepinfra" : "local";
+}
+
 /** A RunPod serverless URL (idle timeout, cold starts, GPU queue) rather than a server on your own PC. */
 export function isRunpodUrl(url: string) {
   return /\.runpod\.(ai|net|io)\b/i.test(url);
@@ -279,6 +288,8 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     music: null,
     musicVolume: 0.35,
     musicModel: e("STORYTELLER_MUSIC_MODEL") ?? "ACE-Step/acestep-v15-xl-sft",
+    musicProvider: defaultMusicProvider(env),
+    musicBaseUrl: e("STORYTELLER_LOCAL_MUSIC_URL") ?? servers.pc,
     musicHint: null,
     artStyle: e("STORYTELLER_ART_STYLE") ?? "manga",
     styleHint: null,

@@ -194,6 +194,7 @@ async function health() {
     state.depends = h.depends || {};
     state.artStyles = h.artStyles || [];
     state.runpod = h.runpod || { configured: false, default: false };
+    state.music = h.music || { default: "local", url: "http://127.0.0.1:8000" };
     state.imageServers = h.imageServers || { pc: "http://127.0.0.1:8000", runpod: null, default: "pc" };
     paintNotify();
     state.library = h.library || { count: 0, dir: "", default: false };
@@ -283,6 +284,12 @@ function settingsForm(s = {}) {
         `<input type="range" id="sMusicVol" min="0" max="1" step="0.05" value="${esc(s.musicVolume ?? 0.35)}" oninput="$('#volVal').textContent=Math.round(this.value*100)+'%'">`,
         "How loud the music is between narration lines.")}
     </div>
+    <div id="musicGenBox" class="${(s.musicMode || (state.library.default ? "library" : "ai")) === "ai" ? "" : "hidden"}">
+      ${field("Music generation", `<select id="sMusicGen" onchange="musicGenChanged()">
+        <option value="local" ${musicGenValue(s) === "local" ? "selected" : ""}>LOCAL: ACE-Step 1.5 on my PC (${esc(state.music?.url || "http://127.0.0.1:8000")})</option>
+        <option value="deepinfra" ${musicGenValue(s) === "deepinfra" ? "selected" : ""}>DEEPINFRA: paid per score</option>
+      </select>`, `<span id="musicGenHelp">${musicGenHelp(musicGenValue(s))}</span>`)}
+    </div>
     ${field("Score style <i>optional</i>", `<input type="text" id="sMusicHint" placeholder="e.g. melancholic piano and rain, or taiko drums and dark synths" value="${esc(s.musicHint)}">`,
       "Steer the AI composer. Leave empty and it scores the film from the story's mood.", `id="musicHintBox"`)}
     ${field("Your track", `<input type="file" id="sMusicFile" accept=".mp3,.wav,.m4a,.ogg,.flac,.aac,audio/*">${s.music ? `<div class="help">Current: ${esc(s.music.split("/").pop())}</div>` : ""}`,
@@ -326,6 +333,7 @@ function modelsInfo() {
 function musicModeChanged() {
   const m = $("#sMusic")?.value;
   $("#musicHintBox")?.classList.toggle("hidden", m !== "ai");
+  $("#musicGenBox")?.classList.toggle("hidden", m !== "ai");
   $("#musicFileBox")?.classList.toggle("hidden", m !== "file");
 }
 async function uploadMusic(id) {
@@ -358,6 +366,7 @@ function readSettings() {
     imageFallbackMinutes: $("#sFallback") ? Number($("#sFallback").value) || 0 : undefined,
     musicMode: $("#sMusic").value,
     musicHint: $("#sMusicHint").value.trim(),
+    musicProvider: $("#sMusicGen")?.value === "deepinfra" ? "deepinfra" : "local",
     musicVolume: Number($("#sMusicVol").value),
   };
 }
@@ -497,6 +506,18 @@ function imageGenChanged() {
   const v = $("#sImageGen").value;
   $("#imageGenHelp").textContent = imageGenHelp(v);
   $("#fallbackWrap").style.display = v === "deepinfra" ? "none" : "";
+}
+/** "Music generation" dropdown (AI score only): local (ACE-Step 1.5 on this PC) | deepinfra (paid per score). */
+function musicGenValue(s = {}) {
+  return (s.musicProvider || state.music?.default || "local") === "deepinfra" ? "deepinfra" : "local";
+}
+function musicGenHelp(v) {
+  return v === "deepinfra"
+    ? "⚠ The score is composed on DeepInfra, paid per score (about $0.20 for a short film)."
+    : "Composed by ACE-Step 1.5 in ComfyUI on this PC, through the same Klein server as the images (needs the ACE-Step 1.5 model files). Free.";
+}
+function musicGenChanged() {
+  $("#musicGenHelp").textContent = musicGenHelp($("#sMusicGen").value);
 }
 function imageGenBadge(info) {
   const where = info.imageProvider !== "local" ? "DeepInfra" : info.imageServer === "runpod" ? "RunPod" : "Local PC";

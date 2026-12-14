@@ -547,7 +547,7 @@ export class DeepInfra {
 
   /** Instrumental score from a text brief. Tries the full parameter set, then a minimal body. */
   async generateMusic(prompt: string, seconds: number, label = "score"): Promise<Buffer> {
-    return this.timed("music", this.cfg.musicModel, label, async () => {
+    return this.timed("music", this.cfg.musicProvider === "local" ? "ACE-Step 1.5 (your PC)" : this.cfg.musicModel, label, async () => {
       const r = await this.generateMusicRaw(prompt, seconds);
       return { value: r.audio, cost: r.cost, note: `${Math.round(seconds)}s requested` };
     });
@@ -555,6 +555,12 @@ export class DeepInfra {
 
   private async generateMusicRaw(prompt: string, seconds: number): Promise<{ audio: Buffer; cost?: number }> {
     const path = `/v1/inference/${this.cfg.musicModel}`;
+    // local: ACE-Step 1.5 in ComfyUI behind your Klein server (same DeepInfra-style API, no key, no cost)
+    const target =
+      this.cfg.musicProvider === "local"
+        ? { base: this.cfg.musicBaseUrl, key: "", name: "music server on your PC", timeoutMs: 900_000 }
+        : { base: this.cfg.baseUrl, key: this.cfg.apiKey, name: "DeepInfra" };
+    const attempts = this.cfg.musicProvider === "local" ? 2 : 4;
     const full = {
       prompt,
       lyrics: "[instrumental]",
@@ -565,10 +571,10 @@ export class DeepInfra {
     const minimal = { prompt, lyrics: "[instrumental]", response_format: "mp3" };
     let res: Response;
     try {
-      res = await this.request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(full) });
+      res = await this.request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(full) }, attempts, target);
     } catch (e) {
       if (!(e instanceof DeepInfraError) || e.status !== 422) throw e;
-      res = await this.request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(minimal) });
+      res = await this.request(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(minimal) }, attempts, target);
     }
     const type = res.headers.get("content-type") ?? "";
     if (!type.includes("json")) return { audio: Buffer.from(await res.arrayBuffer()) };

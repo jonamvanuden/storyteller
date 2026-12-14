@@ -1,4 +1,4 @@
-import { defaultImageProvider, imageServerUrls, loadConfig } from "../config.js";
+import { defaultImageProvider, defaultMusicProvider, imageServerUrls, loadConfig } from "../config.js";
 import { MusicLibrary } from "../music-library.js";
 import http from "node:http";
 import { createReadStream, existsSync, promises as fs, statSync } from "node:fs";
@@ -39,7 +39,7 @@ interface Job {
   listeners: Set<http.ServerResponse>;
 }
 
-const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "pacing", "maxShots", "retentionRewrite", "artStyle", "imageProvider", "imageServer", "imageFallbackMinutes"] as const;
+const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "pacing", "maxShots", "retentionRewrite", "artStyle", "imageProvider", "imageServer", "imageFallbackMinutes", "musicProvider"] as const;
 const MUSIC_KEYS = ["musicMode", "musicHint", "music"] as const;
 const AUDIO_EXT = [".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"];
 
@@ -163,6 +163,7 @@ export function createStudio(opts: StudioOptions) {
       },
       imageProvider: prod.cfg.imageProvider,
       imageServer: prod.cfg.imageServer,
+      musicProvider: prod.cfg.musicProvider,
     };
   }
 
@@ -222,6 +223,8 @@ export function createStudio(opts: StudioOptions) {
           const u = imageServerUrls();
           return { pc: u.pc, runpod: u.runpod || null, default: u.default };
         })(),
+        // the "Music generation" dropdown: ACE-Step on your PC (same server as the images) or DeepInfra
+        music: { default: defaultMusicProvider(), url: process.env.STORYTELLER_LOCAL_MUSIC_URL || imageServerUrls().pc },
         library: await (async () => {
           const c = loadConfig(opts.baseConfig ?? {});
           const tracks = await new MusicLibrary(c.musicLibrary).list();
@@ -425,6 +428,7 @@ function pickSettings(input: unknown): Partial<StorytellerConfig> {
   for (const k of SETTING_KEYS) if (o[k] !== undefined && o[k] !== "" && o[k] !== null) out[k] = o[k];
   if (out.imageProvider !== undefined && out.imageProvider !== "local" && out.imageProvider !== "deepinfra") delete out.imageProvider;
   if (out.imageServer !== undefined && out.imageServer !== "pc" && out.imageServer !== "runpod") delete out.imageServer;
+  if (out.musicProvider !== undefined && out.musicProvider !== "local" && out.musicProvider !== "deepinfra") delete out.musicProvider;
   if (out.imageFallbackMinutes !== undefined) out.imageFallbackMinutes = Math.max(0, Math.min(600, Number(out.imageFallbackMinutes) || 0));
   if (out.targetSeconds !== undefined) out.targetSeconds = Number(out.targetSeconds) || null;
   if (out.speechSpeed !== undefined) out.speechSpeed = Number(out.speechSpeed) || 1;

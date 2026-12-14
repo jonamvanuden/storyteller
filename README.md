@@ -205,6 +205,13 @@ film set to RUNPOD without one stops before anything runs. Keep-warm and the Run
 An older `.env` with only `STORYTELLER_IMAGE_URL` / `STORYTELLER_IMAGE_KEY` still works: a RunPod URL there counts as
 RUNPOD, anything else as LOCAL. `STORYTELLER_IMAGE_PROVIDER=deepinfra` makes DeepInfra the default for new films.
 
+**Music generation: LOCAL / DEEPINFRA.** With *Background music: AI score*, the studio's *Music generation* dropdown picks
+where the score is composed. LOCAL (default) sends DeepInfra's ACE-Step request to the same
+[serverless_klein4b](https://github.com/jonamvanuden/serverless_klein4b) server on your PC (`POST /v1/inference/...`), which
+runs ACE-Step 1.5 turbo in ComfyUI: free, no key. It needs the ACE-Step 1.5 files in ComfyUI (`acestep_v1.5_turbo`,
+`qwen_0.6b_ace15`, `qwen_1.7b_ace15`, `ace_1.5_vae`; see the worker's README). `STORYTELLER_LOCAL_MUSIC_URL` points it
+elsewhere; `STORYTELLER_MUSIC_PROVIDER=deepinfra` makes DeepInfra the default. The film log shows `🎵 music generation: …`.
+
 **The first shot** is the thumbnail and decides whether anyone stays. The storyboard director must build it around the
 story's premise (its central object or situation) and one burning question, and writes a 2–6 word `hookText` for it.
 The renderer shows the title and that hook question from frame 0 for the whole first shot (Title + hook question

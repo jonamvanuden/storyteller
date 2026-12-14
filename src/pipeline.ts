@@ -246,6 +246,7 @@ export class Production {
     const art = getArtStyle(c.artStyle);
     this.log(`🎬 ${this.project.id} · art style ${art.label} · quality ${c.quality} · pacing ${c.pacing} · ${c.width}×${c.height} · renderer ${c.engine}`);
     this.log(`   🖼 image generation: ${imageGenLabel(c)}`);
+    if (c.musicMode === "ai" || c.musicMode === "library") this.log(`   🎵 music generation: ${musicGenLabel(c)}`);
     this.log(`   models: director ${shortModel(c.llmModel)} · images ${shortModel(c.imageModel)}${c.imageProvider === "local" ? ` (local @ ${c.imageBaseUrl})` : ""} · characters ${c.editModel ? shortModel(c.editModel) : "off"} · voice ${shortModel(c.ttsModel)} (${c.voice}) · music ${c.musicMode === "ai" ? shortModel(c.musicModel) : c.musicMode} · art check ${c.qa ? `${shortModel(c.qaModel)}, ${c.qaRetries} redraws` : "off"}`);
   }
 
@@ -683,4 +684,9 @@ export async function readScript(file: string) {
 export function imageGenLabel(c: Pick<StorytellerConfig, "imageProvider" | "imageServer" | "imageBaseUrl">) {
   if (c.imageProvider !== "local") return "DeepInfra (paid per image)";
   return `${c.imageServer === "runpod" ? "RunPod" : "Local PC"} (${c.imageBaseUrl || "no URL set"})`;
+}
+
+/** Where a new AI score is composed, for the log. */
+export function musicGenLabel(c: Pick<StorytellerConfig, "musicProvider" | "musicBaseUrl">) {
+  return c.musicProvider === "local" ? `Local PC, ACE-Step 1.5 (${c.musicBaseUrl})` : "DeepInfra (paid per score)";
 }
