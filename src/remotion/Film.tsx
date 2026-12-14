@@ -1,4 +1,4 @@
-import { openingFontSize, resolveOpener } from "./opener.js";
+import { openingAccent, openingFontSize, openingHeartbeat, OPENING_TILT, resolveOpener } from "./opener.js";
 import React from "react";
 import { AbsoluteFill, Audio, interpolate, Sequence, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import type { Timeline } from "../types.js";
@@ -134,10 +134,12 @@ const Caption: React.FC<{ l: ShotLayout; text: string; accent?: string; variant:
   );
 };
 
-/** One static, fully readable narration overlay from the first through the last frame of shot 1. */
+/** One fully readable narration overlay, with a subtle two-beat pulse throughout shot 1. */
 const OpeningOverlay: React.FC<{ text: string; accent?: string; variant: CaptionStyle }> = ({ text, accent, variant }) => {
-  const { width: w, height: h } = useVideoConfig();
+  const frame = useCurrentFrame();
+  const { fps, width: w, height: h } = useVideoConfig();
   const size = openingFontSize(w, h, text);
+  const scale = openingHeartbeat(frame, fps);
   return (
     <AbsoluteFill style={{ justifyContent: "flex-start", alignItems: "center", pointerEvents: "none" }}>
       <div data-overlay="opening-narration"
@@ -154,8 +156,11 @@ const OpeningOverlay: React.FC<{ text: string; accent?: string; variant: Caption
           fontSize: size,
           letterSpacing: size * 0.06,
           textTransform: "uppercase",
-          borderBottom: `${size / 7}px solid ${accent ?? "#e2322b"}`,
-          maxWidth: w * 0.88,
+          borderBottom: `${Math.max(4, Math.round(size * 0.22))}px solid ${openingAccent(accent)}`,
+          transform: `scale(${scale}) rotate(${OPENING_TILT}deg)`,
+          transformOrigin: "center center",
+          boxShadow: `0 ${size * 0.13}px ${size * 0.28}px rgba(0,0,0,0.5)`,
+          maxWidth: w * 0.80,
           boxSizing: "border-box",
           overflowWrap: "anywhere",
           textAlign: "center",

@@ -4,7 +4,7 @@ import type { Project } from "../project.js";
 import type { CameraPreset, Timeline, TimelineShot } from "../types.js";
 import { ffmpeg } from "./ffmpeg.js";
 import { pool } from "../util.js";
-import { openingFontSize, resolveOpener } from "../remotion/opener.js";
+import { openingAssAccent, openingAssMotion, openingFontSize, resolveOpener } from "../remotion/opener.js";
 
 export interface RenderOptions {
   motion: "smooth" | "stepped";
@@ -204,7 +204,7 @@ ScaledBorderAndShadow: yes
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Narrator,DejaVu Sans,${size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,${Math.max(3, Math.round(size / 9))},0,2,${marginH},${marginH},${marginV},1
-Style: Opening,DejaVu Sans,${openingSize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,-1,0,0,0,100,100,0,0,1,${Math.max(3, Math.round(openingSize / 9))},0,8,${marginH},${marginH},${Math.round(tl.height * 0.06)},1
+Style: Opening,DejaVu Sans,${openingSize},&H00FFFFFF,&H00FFFFFF,&H000B0B0B,${openingAssAccent(tl.accentColor)},-1,0,0,0,100,100,0,0,3,${Math.max(3, Math.round(openingSize * 0.22))},0,8,${Math.round(tl.width * 0.12)},${Math.round(tl.width * 0.12)},${Math.round(tl.height * 0.06)},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -215,7 +215,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     // the opening event can never leak onto the first frame of shot 2.
     const firstFrames = Math.max(1, Math.round(tl.shots[0].duration * tl.fps));
     const end = Math.floor(firstFrames * 100 / tl.fps + 1e-8) / 100;
-    lines.push(`Dialogue: 0,0:00:00.00,${assTime(end)},Opening,,0,0,0,,${assText(opener.toUpperCase())}`);
+    const animation = openingAssMotion(end * 1000, Math.max(4, Math.round(openingSize * 0.22)));
+    lines.push(`Dialogue: 0,0:00:00.00,${assTime(end)},Opening,,0,0,0,,${animation}${assText(opener.toUpperCase())}`);
   }
   if (opts.captions) {
     tl.shots.forEach((s, i) => {

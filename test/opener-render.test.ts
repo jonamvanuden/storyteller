@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildAss } from "../src/engine/render.js";
-import { resolveOpener } from "../src/remotion/opener.js";
+import { openingAccent, openingHeartbeat, resolveOpener } from "../src/remotion/opener.js";
 import type { Timeline, TimelineShot } from "../src/types.js";
 
 const OPEN = "Our AI talks to a dead woman every night at 3:12.";
@@ -31,19 +31,36 @@ function changes(a: Buffer, b: Buffer, fromY: number, toY: number) {
   for (let i = fromY * w * 3; i < toY * w * 3; i++) if (Math.abs(a[i]! - b[i]!) > 8) n++;
   return n;
 }
+function redPixels(a: Buffer) {
+  let n = 0;
+  for (let i = 0; i < a.length; i += 3) if (a[i]! > 110 && a[i]! > a[i + 1]! * 1.6 && a[i]! > a[i + 2]! * 1.6) n++;
+  return n;
+}
 function assertOnlyTop(a: Buffer, b: Buffer) {
   expect(changes(a, b, 0, Math.floor(h * 0.6))).toBeGreaterThan(100);
   expect(changes(a, b, Math.floor(h * 0.6), h)).toBe(0);
 }
 
 describe("opening narration renderer (legacy timeline without opener)", () => {
+  it("starts at readable size, pulses twice, and resolves a visible accent from old style descriptions", () => {
+    expect(openingHeartbeat(0, 100)).toBe(1);
+    expect(openingHeartbeat(10, 100)).toBeCloseTo(1.07);
+    expect(openingHeartbeat(23, 100)).toBe(1);
+    expect(openingHeartbeat(34, 100)).toBeCloseTo(1.045);
+    expect(openingHeartbeat(51, 100)).toBe(1);
+    expect(openingHeartbeat(110, 100)).toBeCloseTo(1.07);
+    expect(openingAccent("deep crimson red")).toBe("#e2322b");
+    expect(openingAccent("#0af")).toBe("#00aaff");
+    expect(openingAccent("#000000")).toBe("#e2322b");
+  });
   it("uses the first sentence only, not title, hook, stale opener, or remaining first caption", () => {
     expect(resolveOpener(legacy)).toBe(OPEN);
     expect(resolveOpener({ ...legacy, opener: "stale" })).toBe(OPEN);
     expect(resolveOpener({ ...legacy, shots: [shot("silent", 0, ""), legacy.shots[1]!] })).toBeUndefined();
     const [opening, second] = events(buildAss(legacy, options));
     expect(events(buildAss(legacy, options))).toHaveLength(2);
-    expect(opening).toBe("Dialogue: 0,0:00:00.00,0:00:02.00,Opening,,0,0,0,," + OPEN.toUpperCase());
+    expect(opening).toMatch(/^Dialogue: 0,0:00:00\.00,0:00:02\.00,Opening,,0,0,0,,\{/);
+    expect(opening?.replace(/\{[^}]*\}/g, "")).toBe("Dialogue: 0,0:00:00.00,0:00:02.00,Opening,,0,0,0,," + OPEN.toUpperCase());
     expect(second).toContain("Narrator,,0,0,0,,Normal second caption.");
     expect(events(buildAss(legacy, { captions: false, titleCard: true }))).toEqual([opening]);
     expect(events(buildAss(legacy, { captions: true, titleCard: false }))[0]).toContain("Unwanted remaining sentence.");
@@ -64,6 +81,8 @@ describe("opening narration renderer (legacy timeline without opener)", () => {
       const opening = frame(0, "overlay.ass");
       expect(opening.equals(frame(0, "reference.ass"))).toBe(true);
       assertOnlyTop(opening, frame(0));
+      expect(redPixels(opening)).toBeGreaterThan(50);
+      expect(changes(opening, frame(1 / 12, "overlay.ass"), 0, h)).toBeGreaterThan(100);
       assertOnlyTop(frame(23 / 12, "overlay.ass"), frame(23 / 12));
       expect(changes(frame(2, "overlay.ass"), frame(2), 0, h)).toBe(0);
       expect(changes(frame(2.5, "overlay.ass"), frame(2.5), 0, Math.floor(h * 0.6))).toBe(0);
@@ -99,6 +118,9 @@ describe.skipIf(!process.env.STORYTELLER_BROWSER)("actual Remotion composition",
       const reference = { ...legacy, title: undefined, hook: undefined, shots: [{ ...legacy.shots[0]!, caption: OPEN }, legacy.shots[1]!] };
       expect(opening.equals(await frame("reference", 0, reference, false, true))).toBe(true);
       assertOnlyTop(opening, await frame("no-overlays", 0, legacy, false, false));
+      expect(redPixels(opening)).toBeGreaterThan(50);
+      const beat = await frame("heartbeat", 1, legacy, true, true);
+      expect(changes(opening, beat, 0, Math.floor(h * 0.6))).toBeGreaterThan(100);
       const lastOpening = await frame("last-opening", 23, legacy, true, true);
       assertOnlyTop(lastOpening, await frame("last-plain", 23, legacy, false, false));
       const second = await frame("second", 24, legacy, true, true);
