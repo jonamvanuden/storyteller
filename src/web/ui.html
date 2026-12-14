@@ -652,12 +652,19 @@ function render() {
   redoPreview();
 }
 
+/** The film under its working title (the player's own Download then saves "<Working Title>.mp4", not "film.mp4"). */
+function filmUrl(info) {
+  const v = info?.files?.["renders/film.mp4"];
+  if (!v) return null;
+  return `/film/${encodeURIComponent(info.id)}/${encodeURIComponent(info.downloadFilename || info.id + ".mp4")}?v=${v}`;
+}
 function tabFilm() {
-  const info = state.info, src = fileUrl("renders/film.mp4");
+  const info = state.info, src = filmUrl(info);
   const tl = info.timeline;
-  $("#tab").innerHTML = (src ? `<video class="video" controls src="${src}"></video>` : `<div class="empty">No film rendered yet. Hit <b>Direct</b> and it appears here.</div>`) +
-    (tl ? `<div class="stats"><div><b>${tl.duration.toFixed(1)}s</b>length</div><div><b>${tl.shots.length}</b>shots</div><div><b>${tl.width}×${tl.height}</b>${tl.fps} fps</div>
-      ${src ? `<div><b><a href="${src}&amp;download=1" download="${esc(info.downloadFilename || info.id + ".mp4")}">↓</a></b>download</div>` : ""}</div>` : "") + musicPanel();
+  const name = info.downloadFilename || info.id + ".mp4";
+  $("#tab").innerHTML = (src ? `<video class="video" controls src="${src}"></video>
+      <div class="row" style="margin-top:10px"><a class="btn primary" href="${src}&amp;download=1" download="${esc(name)}">⬇ Download ${esc(name)}</a></div>` : `<div class="empty">No film rendered yet. Hit <b>Direct</b> and it appears here.</div>`) +
+    (tl ? `<div class="stats"><div><b>${tl.duration.toFixed(1)}s</b>length</div><div><b>${tl.shots.length}</b>shots</div><div><b>${tl.width}×${tl.height}</b>${tl.fps} fps</div></div>` : "") + musicPanel();
 }
 function musicPanel() {
   const info = state.info, m = info.music, mode = info.settings?.musicMode || "ai";

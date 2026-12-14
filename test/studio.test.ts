@@ -119,6 +119,21 @@ describe("web studio", () => {
     expect((await download.arrayBuffer()).byteLength).toBe(100);
     expect((await fetch(`${base}/files/${id}/../../etc/passwd`)).status).toBe(404);
 
+    // the player streams the film under its working title, so the browser's own "Download" saves "Last Employee.mp4"
+    const named = `${base}/film/${id}/${encodeURIComponent("Last Employee.mp4")}`;
+    const inline = await fetch(named, { headers: { range: "bytes=0-99" } });
+    expect(inline.status).toBe(206);
+    expect(inline.headers.get("content-type")).toBe("video/mp4");
+    expect(inline.headers.get("content-disposition")).toBeNull();
+    expect((await inline.arrayBuffer()).byteLength).toBe(100);
+    const named1 = await fetch(named + "?download=1");
+    expect(named1.headers.get("content-disposition")).toContain('filename="Last Employee.mp4"');
+    await named1.arrayBuffer();
+    expect((await fetch(`${base}/film/..%2F..%2Fetc/passwd`)).status).toBe(400); // bad project id
+    const html = await (await fetch(base + "/")).text();
+    expect(html).toContain("function filmUrl(info)");
+    expect(html).toContain("⬇ Download ${esc(name)}");
+
     const list = await api("/api/projects");
     expect(list.data[0]).toMatchObject({ id, title: "The Last Employee", hasFilm: true });
 

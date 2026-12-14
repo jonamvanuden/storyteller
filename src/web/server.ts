@@ -209,6 +209,16 @@ export function createStudio(opts: StudioOptions) {
       return res.end(UI_HTML);
     }
 
+    // /film/<id>/<Working Title>.mp4: the film under its working title, so the video player's own
+    // "⋮ → Download" saves "<Working Title>.mp4" instead of "film.mp4". The name in the URL is cosmetic.
+    if (parts[0] === "film" && parts[1] && method === "GET") {
+      const dir = projectDir(parts[1]);
+      const file = path.join(dir, "renders", "film.mp4");
+      if (!existsSync(file)) throw new HttpError(404, "not found");
+      const name = parts[2] ? decodeURIComponent(parts.slice(2).join("/")) : "";
+      return serveFile(req, res, file, url.searchParams.get("download") === "1" ? name || filmDownloadFilename(await workingTitle(new Project(dir), parts[1]), parts[1]) : undefined);
+    }
+
     if (parts[0] === "files" && parts[1] && method === "GET") {
       const dir = projectDir(parts[1]);
       const file = path.resolve(dir, parts.slice(2).join("/"));
