@@ -1,3 +1,4 @@
+import { captionAfterOpener } from "./opener.js";
 import React from "react";
 import { AbsoluteFill, Audio, interpolate, Sequence, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import type { Timeline } from "../types.js";
@@ -54,16 +55,17 @@ export const Film: React.FC<FilmProps> = ({ timeline, captions, music, musicVolu
       {music && <Audio src={staticFile(music)} loop volume={musicVol} />}
       {captions &&
         shots.map((l) =>
-          l.shot.caption ? (
+          captionText(l, titleCard ? timeline.opener : undefined) ? (
             <Sequence key={`c${l.shot.id}`} from={l.from} durationInFrames={l.frames} name={`caption ${l.shot.id}`}>
-              <Caption l={l} accent={accent} variant={art.caption} />
+              <Caption l={l} text={captionText(l, titleCard ? timeline.opener : undefined)} accent={accent} variant={art.caption} />
             </Sequence>
           ) : null,
         )}
-      {titleCard && (timeline.title || timeline.hook) && (
-        // title + hook question: fully readable from frame 0 (the preview frame) for the whole first shot
+      {titleCard && (timeline.opener || timeline.title || timeline.hook) && (
+        // opening line + hook question: fully readable from frame 0 (the preview frame) for the whole first shot.
+        // The first narration line, not the story's title: a scroller doesn't know the title, the line is the hook.
         <Sequence from={0} durationInFrames={Math.min(total, Math.max(Math.round(fps * 2.8), shots[0]?.frames ?? 0))} name="title">
-          <TitleCard title={timeline.title} hook={timeline.hook} accent={accent} variant={art.caption} />
+          <TitleCard title={timeline.opener ?? timeline.title} hook={timeline.hook} accent={accent} variant={art.caption} />
         </Sequence>
       )}
     </AbsoluteFill>
@@ -93,10 +95,15 @@ function captionLook(v: CaptionStyle, size: number, accent?: string): React.CSSP
   }
 }
 
-const Caption: React.FC<{ l: ShotLayout; accent?: string; variant: CaptionStyle }> = ({ l, accent, variant }) => {
+/** Shot 1 shows the opening line at the top, so its caption leaves that sentence out. */
+function captionText(l: ShotLayout, opener: string | undefined) {
+  return l.from === 0 ? captionAfterOpener(l.shot.caption, opener) : l.shot.caption;
+}
+
+const Caption: React.FC<{ l: ShotLayout; text: string; accent?: string; variant: CaptionStyle }> = ({ l, text, accent, variant }) => {
   const f = useCurrentFrame();
   const { fps, width: w, height: h } = useVideoConfig();
-  const words = l.shot.caption.split(/\s+/).filter(Boolean);
+  const words = text.split(/\s+/).filter(Boolean);
   const speak = Math.max(1, l.speechFrames || l.frames * 0.8);
   // the first shot is the thumbnail: its whole line is readable from frame 0, not word by word
   const first = l.from === 0;
@@ -139,7 +146,9 @@ const TitleCard: React.FC<{ title?: string; hook?: string; accent?: string; vari
   // fully there at frame 0 (it is the thumbnail); only a small punch-in settles over the first frames
   const settle = spring({ frame: f, fps, config: { damping: 12, stiffness: 260 } });
   const out = interpolate(f, [durationInFrames - 8, durationInFrames], [1, 0], clamp);
-  const size = Math.round(Math.min(w, h) * 0.085);
+  // a whole sentence must still fit the calm top of the frame: shrink with length (2-word titles stay big)
+  const chars = (title ?? "").length;
+  const size = Math.round(Math.min(w, h) * (chars <= 24 ? 0.085 : Math.max(0.05, 0.085 * Math.sqrt(24 / chars))));
   const hookSize = Math.round(Math.min(w, h) * 0.062);
   return (
     <AbsoluteFill style={{ justifyContent: "flex-start", alignItems: "center", opacity: out, gap: size * 0.35 }}>

@@ -195,6 +195,8 @@ export interface Timeline {
   title?: string;
   /** The hook question shown big over the first shot, from frame 0. */
   hook?: string;
+  /** The film's first narration sentence, shown big at the top of shot 1 from frame 0 (instead of the story title). */
+  opener?: string;
   /** Art style id: drives caption look, texture and motion in the renderer. */
   artStyle?: string;
   /** Visual mode for the renderer's overlays. */

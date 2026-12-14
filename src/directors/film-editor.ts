@@ -1,5 +1,7 @@
 import type { StorytellerConfig } from "../config.js";
 import { getArtStyle } from "../styles.js";
+import { firstSentence } from "./script-doctor.js";
+export { captionAfterOpener } from "../remotion/opener.js";
 import type { CameraPreset, Effect, NarrationClip, Shot, StoryBible, Storyboard, Style, Timeline, Transition } from "../types.js";
 
 /** Pause after narration so lines can land before the cut. */
@@ -55,10 +57,20 @@ export function editTimeline(
     music: null,
     title: ctx.bible?.title,
     hook: hookLine(board.shots[0]),
+    opener: openerLine(board.shots[0]),
     artStyle: getArtStyle(ctx.style?.artStyle).id,
     colorMode: ctx.style?.colorMode,
     accentColor: ctx.style?.accentColor,
   };
+}
+
+/**
+ * The first thing a scroller reads: the opening narration sentence (the hook), not the story's title.
+ * Undefined when shot 1 is silent.
+ */
+export function openerLine(first: Shot | undefined): string | undefined {
+  const n = (first?.narration ?? "").replace(/\s+/g, " ").trim();
+  return n ? firstSentence(n) : undefined;
 }
 
 /** The first shot's on-screen question: the director's hookText, else its loop question; at most 8 words. */
