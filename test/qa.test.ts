@@ -103,6 +103,27 @@ describe("strict panel QA", () => {
     expect(existsSync(path.join(dir, "shots/.done"))).toBe(true); // the film goes on
   }, 120_000);
 
+  it("saves every try as soon as it is reviewed, so the Studio shows it live", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "st-strict-live-"));
+    const bad = { score: 6, issues: ["anatomy"] };
+    const { fetchImpl } = fakeDeepInfra({ reviews: { shot_002: [bad, bad] } });
+    const seen: { attempts: number; inProgress?: boolean; chosen: number }[] = [];
+    const prod = new Production(dir, cfg, fetchImpl, (l) => {
+      // the line logged when the next try starts: by then the previous try must be on disk
+      if (l.startsWith("[QA shot_002 attempt ") && existsSync(path.join(dir, "shots/.qa/shot_002.json"))) {
+        const r = report(dir, "shot_002");
+        seen.push({ attempts: r.attempts.length, inProgress: r.inProgress, chosen: r.chosen });
+      }
+    });
+    await Production.create(dir, SCRIPT, cfg, fetchImpl);
+    await prod.run({ to: "panels" });
+    // written after each try, before the round ends (checked when tries 2, 3 start, and after each review)
+    expect(seen.filter((x) => x.inProgress).map((x) => x.attempts)).toEqual(expect.arrayContaining([1, 2]));
+    const done = report(dir, "shot_002");
+    expect(done.passed).toBe(true);
+    expect(done.inProgress).toBeUndefined(); // the final report replaces the snapshot
+  }, 120_000);
+
   it("stops between repair rounds and resumes without discarding previous rejected attempts", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "st-strict-stop-"));
     const wrong = { score: 9, issues: ["wrong_content"] };

@@ -193,7 +193,7 @@ export function createStudio(opts: StudioOptions) {
         total: st.length,
         hasFilm: p.has("renders/film.mp4"),
         running: job(e.name).running,
-        mtime: statSync(path.join(root, e.name)).mtimeMs,
+        mtime: mtimeOf(path.join(root, e.name)) ?? 0,
       });
     }
     return out.sort((a, b) => b.mtime - a.mtime);
@@ -482,8 +482,8 @@ async function readQa(dir: string) {
         const abs = path.join(dir, a.file);
         return {
           n: a.attempt,
-          file: existsSync(abs) ? a.file : null,
-          v: existsSync(abs) ? Math.round(statSync(abs).mtimeMs) : 0,
+          file: mtimeOf(abs) !== null ? a.file : null,
+          v: mtimeOf(abs) ?? 0,
           mode: a.mode,
           strategy: a.strategy,
           criteria: a.review?.criteria,
@@ -498,12 +498,21 @@ async function readQa(dir: string) {
           error: a.error ?? "",
         };
       });
-      out[r.shotId] = { version: r.version, ranking: r.ranking, passed: r.passed, score: r.score, attempts: r.attempts.length, chosen: r.chosen, issues: chosen?.issues ?? [], notes: chosen?.notes ?? "", tries };
+      out[r.shotId] = { version: r.version, ranking: r.ranking, inProgress: Boolean((r as { inProgress?: boolean }).inProgress), bestOf: Boolean((r as { bestOf?: boolean }).bestOf), passed: r.passed, score: r.score, attempts: r.attempts.length, chosen: r.chosen, issues: chosen?.issues ?? [], notes: chosen?.notes ?? "", tries };
     } catch {
       /* ignore broken report */
     }
   }
   return out;
+}
+
+/** Modification time, or null when the file is gone (it can be deleted between listing and reading it). */
+function mtimeOf(file: string): number | null {
+  try {
+    return Math.round(statSync(file).mtimeMs);
+  } catch {
+    return null;
+  }
 }
 
 async function listFiles(dir: string) {
@@ -517,7 +526,8 @@ async function listFiles(dir: string) {
         if (e.isDirectory()) {
           if (!e.name.startsWith(".")) await walk(f);
         } else if (MIME[path.extname(e.name)]) {
-          out[path.relative(dir, f).split(path.sep).join("/")] = Math.round(statSync(f).mtimeMs);
+          const m = mtimeOf(f); // a file deleted while we list (a redraw removing the film or a try) is skipped, not a crash
+          if (m !== null) out[path.relative(dir, f).split(path.sep).join("/")] = m;
         }
       }
     };

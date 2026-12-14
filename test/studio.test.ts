@@ -51,6 +51,7 @@ describe("web studio", () => {
   const waitIdle = async (id: string) => {
     for (let i = 0; i < 400; i++) {
       const { data } = await api(`/api/projects/${id}`);
+      if (!data.job) throw new Error("project info failed: " + JSON.stringify(data).slice(0, 300));
       if (!data.job.running) return data;
       await new Promise((r) => setTimeout(r, 150));
     }

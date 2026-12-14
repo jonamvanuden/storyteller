@@ -115,6 +115,8 @@ export interface QAReport {
   ranking?: { winner: number; reason: string; method: "vision" | "scores" };
   /** Not passed, but the per-image attempt cap was reached and the best attempt was put in the film. */
   bestOf?: boolean;
+  /** A snapshot written while the round is still drawing (the Studio shows the tries live). */
+  inProgress?: boolean;
 }
 
 const SYSTEM = `You are the continuity supervisor of an illustrated film. You compare a CANDIDATE panel with the film's
@@ -285,6 +287,7 @@ export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot, opts: R
       if (e instanceof StoppedError) throw e;
       a.error = "Generation: " + (e as Error).message.slice(0, 180);
       attempts.push(a);
+      await saveProgress(project, reportPath, shot, attempts);
       log("  ⚠ " + shot.id + ": " + a.error);
       continue;
     }
@@ -300,6 +303,7 @@ export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot, opts: R
       }
     }
     attempts.push(a);
+    await saveProgress(project, reportPath, shot, attempts);
     const r = a.review;
     log(`[QA ${shot.id} attempt ${number}] ${r ? panelDecision(r, cfg.qaThreshold) : "UNVERIFIED: " + a.error}`);
     if (r?.pass) {
@@ -401,6 +405,7 @@ export async function drawHookTournament(ctx: PanelContext, original: Shot, opts
       if (e instanceof StoppedError) throw e;
       a.error = "Generation: " + (e as Error).message.slice(0, 180);
       attempts.push(a);
+      await saveProgress(project, reportPath, original, attempts);
       log("  ⚠ hook " + a.attempt + ": " + a.error);
       continue;
     }
@@ -416,6 +421,7 @@ export async function drawHookTournament(ctx: PanelContext, original: Shot, opts
       }
     }
     attempts.push(a);
+    await saveProgress(project, reportPath, original, attempts);
     log(`[QA ${original.id} attempt ${number}] ${a.review ? panelDecision(a.review, cfg.qaThreshold) : "UNVERIFIED: " + a.error}`);
     log("  🎯 hook " + a.attempt + " [" + concept.approach + "/" + strategy + "]: " +
       (a.review ? (a.review.pass ? "eligible" : "rejected (" + (a.review.issues.join(", ") || "low criteria") + ")") + " · hook merit " + hookMerit(a.review.hookCriteria) : "unverified"));
@@ -512,4 +518,23 @@ export async function keepBestAttempt(ctx: PanelContext, shot: Shot, attempts: A
   }
   await project.writeJson("shots/.qa/" + shot.id + ".json", report);
   return report;
+}
+
+/**
+ * After every drawing: the report so far (not passed yet, best attempt so far as "chosen"), so the Studio shows each
+ * try as soon as it is reviewed instead of only at the end of a round (a hook round is up to ~11 drawings).
+ */
+async function saveProgress(project: PanelContext["project"], reportPath: string, shot: Shot, attempts: Attempt[]) {
+  const hook = isHookShot(shot);
+  const rank = (a: Attempt) => score(a) * 1000 + (hook ? hookMerit(a.review?.hookCriteria) : 0);
+  const best = attempts.reduce<Attempt | undefined>((b, a) => (!b || rank(a) > rank(b) ? a : b), undefined);
+  const report: QAReport = {
+    version: requiredPanelVersion(shot), shotId: shot.id, passed: false, inProgress: true,
+    chosen: best?.attempt ?? 0, score: best?.review?.score ?? null, attempts: [...attempts],
+  };
+  try {
+    await project.writeJson(reportPath, report);
+  } catch {
+    /* a progress snapshot must never stop the drawing */
+  }
 }
