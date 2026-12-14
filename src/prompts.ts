@@ -94,6 +94,17 @@ export function hookClause(style: Style) {
   ].join(", ");
 }
 
+/** Characters are actors in a scene, not models posing: Klein otherwise copies the front-facing reference portrait. */
+export const DYNAMIC_POSE =
+  "dynamic expressive acting: the body caught mid-motion with a clear gesture, strong emotion on the face, the character looks at something in the scene and not at the viewer unless described, an asymmetric off-centre composition with depth";
+
+/** Klein garbles letters; screens and signs read as light and shapes instead. */
+export const NO_TEXT = "no readable text, letters or numbers anywhere: screens and signs show abstract glowing glyphs and shapes";
+
+/** The references are front-facing portraits: use them for who the character is, never for how they stand. */
+export const REF_IDENTITY_ONLY =
+  "Use the references only for identity (face, hair, outfit), never for pose, camera angle, facing direction or expression: those come from the scene below";
+
 export type PanelMode = "sheet" | "single-ref" | "style-ref" | "text";
 
 export function panelPrompt(
@@ -110,13 +121,17 @@ export function panelPrompt(
   const parts = [
     styleClause(style),
     `${SHOT_WORDS[shot.shotType]}`,
+    shot.angle ? `camera: ${withoutPanelWords(shot.angle)}` : "",
     shot.loop === "hook" || shot.id === "shot_001" ? hookClause(style) : "",
     withoutPanelWords(shot.visual),
+    shot.acting ? `acting: ${withoutPanelWords(shot.acting)}` : "",
+    chars.length && !(shot.loop === "hook" || shot.id === "shot_001") ? DYNAMIC_POSE : "",
     shot.mood ? `mood: ${shot.mood}` : "",
     shot.effects.includes("flashback") ? "soft hazy flashback, lighter screentones, faded edges" : "",
     chars.length ? `featuring ${chars.map((c) => c.prompt).join("; ")}` : "no people unless described",
     loc ? `setting: ${loc.prompt}` : "",
     SINGLE_PANEL,
+    NO_TEXT,
     fix ? `IMPORTANT: ${fix}` : "",
   ];
   const body = parts.filter(Boolean).join(". ");
@@ -127,7 +142,7 @@ export function panelPrompt(
   if (m === "sheet" && refs.separate) {
     const names = chars.map((c, i) => `image ${i + 1} is ${c.name}`);
     const locLine = refs.withLocation && loc ? `image ${chars.length + 1} is the ${loc.name} (use it for the setting and the light, not as a layout)` : "";
-    const intro = `Reference images: ${[...names, locLine].filter(Boolean).join("; ")}. Keep ${chars.length > 1 ? "each character's" : `${chars[0]?.name ?? "the character"}'s`} face, hair and outfit and the art style exactly as in ${chars.length > 1 ? "their image" : "image 1"}${chars.length > 1 ? ", and draw each character only once" : ""}`;
+    const intro = `Reference images: ${[...names, locLine].filter(Boolean).join("; ")}. Keep ${chars.length > 1 ? "each character's" : `${chars[0]?.name ?? "the character"}'s`} face, hair and outfit and the art style exactly as in ${chars.length > 1 ? "their image" : "image 1"}${chars.length > 1 ? ", and draw each character only once" : ""}. ${REF_IDENTITY_ONLY}`;
     return `${intro}. Draw a completely NEW single full-frame picture in that art style: ${body}. ${avoid}`;
   }
   const order = m === "single-ref" ? chars.slice(0, 1).map((c) => c.name) : [...chars.map((c) => c.name), ...(loc ? [`the ${loc.name}`] : [])];
@@ -135,5 +150,5 @@ export function panelPrompt(
     order.length === 1
       ? `The reference image shows ${order[0]}. Keep their face, hair, outfit and the art style exactly consistent with it`
       : `The reference image is a model sheet showing, left to right: ${order.join(", ")}. Keep their faces, hair, outfits and the art style exactly consistent with the sheet, and draw each character only once`;
-  return `${intro}, but draw a completely NEW single full-frame picture in the same art style (do not copy the reference layout): ${body}. ${avoid}`;
+  return `${intro}, but draw a completely NEW single full-frame picture in the same art style (do not copy the reference layout). ${REF_IDENTITY_ONLY}: ${body}. ${avoid}`;
 }

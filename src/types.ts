@@ -115,6 +115,10 @@ export const ShotSchema = z.object({
   narration: z.string().default(""),
   /** What the panel shows. */
   visual: z.string(),
+  /** Camera angle and which way each character faces, e.g. "low angle from behind her left shoulder, she faces the screen". */
+  angle: z.string().catch("").default(""),
+  /** Body language: pose, hands, gesture and a specific facial expression, e.g. "lunges forward, fist slammed on the desk, jaw clenched". */
+  acting: z.string().catch("").default(""),
   characters: z.array(z.string()).default([]),
   location: z.string().optional(),
   shotType: z.enum(SHOT_TYPES).catch("medium"),
