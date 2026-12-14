@@ -8,7 +8,7 @@ import { directArt } from "./directors/art-director.js";
 import { buildWorld, castCharacters } from "./directors/casting-director.js";
 import { storyboard } from "./directors/storyboard-director.js";
 import { drawPanelWith, type PanelContext } from "./directors/panel-artist.js";
-import { drawSupervisedPanel, requiredPanelVersion, type QAReport } from "./directors/continuity-supervisor.js";
+import { drawPanelUntilAccepted, requiredPanelVersion, type QAReport } from "./directors/continuity-supervisor.js";
 import { editTimeline, hookLine } from "./directors/film-editor.js";
 import { renderTimeline } from "./engine/render.js";
 import { renderWithRemotion } from "./engine/remotion.js";
@@ -247,7 +247,7 @@ export class Production {
     this.log(`🎬 ${this.project.id} · art style ${art.label} · quality ${c.quality} · pacing ${c.pacing} · ${c.width}×${c.height} · renderer ${c.engine}`);
     this.log(`   🖼 image generation: ${imageGenLabel(c)}`);
     if (c.musicMode === "ai" || c.musicMode === "library") this.log(`   🎵 music generation: ${musicGenLabel(c)}`);
-    this.log(`   models: director ${shortModel(c.llmModel)} · images ${shortModel(c.imageModel)}${c.imageProvider === "local" ? ` (local @ ${c.imageBaseUrl})` : ""} · characters ${c.editModel ? shortModel(c.editModel) : "off"} · voice ${shortModel(c.ttsModel)} (${c.voice}) · music ${c.musicMode === "ai" ? shortModel(c.musicModel) : c.musicMode} · art check ${c.qa ? `${shortModel(c.qaModel)}, ${c.qaRetries} redraws` : "off"}`);
+    this.log(`   models: director ${shortModel(c.llmModel)} · images ${shortModel(c.imageModel)}${c.imageProvider === "local" ? ` (local @ ${c.imageBaseUrl})` : ""} · characters ${c.editModel ? shortModel(c.editModel) : "off"} · voice ${shortModel(c.ttsModel)} (${c.voice}) · music ${c.musicMode === "ai" ? shortModel(c.musicModel) : c.musicMode} · art check ${c.qa ? `${shortModel(c.qaModel)}, ${c.qaRetries} redraws per round, automatic repair until accepted` : "off"}`);
   }
 
   private summary(ms: number) {
@@ -350,7 +350,7 @@ export class Production {
     const accepted = await this.drawShot(shot, await this.panelContext());
     if (!accepted) {
       await this.project.remove(OUTPUT.panels);
-      throw new Error("QA exhausted for " + id + "; no rejected panel was accepted. Resume to retry.");
+      throw new Error("Image generation or QA unavailable for " + id + "; no unverified panel was accepted.");
     }
     if (this.cfg.qa) this.log(`  🔎 art check: ${qaLine(this.stats.qa)}`);
     if (opts.narration && this.project.has("narration.json")) {
@@ -468,18 +468,26 @@ export class Production {
       case "panels": {
         const board = await p.readJson<Storyboard>("storyboard.json");
         const ctx = await this.panelContext();
-        if (this.cfg.qa) this.log(`  art check on: ${shortModel(this.cfg.qaModel)}, up to ${this.cfg.qaRetries} redraws per panel`);
+        if (this.cfg.qa) this.log(`  art check on: ${shortModel(this.cfg.qaModel)}, ${this.cfg.qaRetries} redraws per repair round; automatically continue until accepted (Stop to cancel)`);
         let done = 0;
         const pending = (await Promise.all(board.shots.map(async (shot) => ({ shot, accepted: await this.panelAccepted(shot) })))).filter((s) => !s.accepted).map((s) => s.shot);
         const todo = pending.length;
         const blocked: string[] = [];
         const before = { ...this.stats.qa, belowStandard: [...this.stats.qa.belowStandard], reasons: { ...this.stats.qa.reasons } };
         // On RunPod every panel is queued at once: the GPU draws the next one while earlier ones are reviewed
+        let stopped = false;
         await pool(pending, this.cfg.panelConcurrency ?? this.cfg.concurrency, async (shot) => {
+          if (this.stopRequested || stopped) return;
           this.log(`  ✏ ${shot.id}: ${clip(shot.visual, 90)}`);
-          const accepted = await this.drawShot(shot, ctx, true);
-          if (!accepted) blocked.push(shot.id);
-          this.log(`  ▣ ${shot.id} ${accepted ? "accepted" : "blocked"} (${++done}/${todo})`);
+          try {
+            const accepted = await this.drawShot(shot, ctx, true);
+            if (!accepted) blocked.push(shot.id);
+            this.log(`  ▣ ${shot.id} ${accepted ? "accepted" : "service unavailable"} (${++done}/${todo})`);
+          } catch (e) {
+            // Let other in-flight workers settle before Studio marks the job stopped.
+            if (!(e instanceof StoppedError)) throw e;
+            stopped = true;
+          }
         });
         if (this.cfg.qa) {
           const q = this.stats.qa;
@@ -496,10 +504,11 @@ export class Production {
           this.log(`  🔎 art check: ${qaLine(stage)}`);
           await p.writeJson("shots/.qa/summary.json", stage);
         }
+        if (stopped || this.stopRequested) throw new StoppedError();
         if (blocked.length) {
           await p.remove(OUTPUT.timeline);
           await p.remove(OUTPUT.render);
-          throw new Error("QA exhausted for " + blocked.sort().join(", ") + "; no rejected panel was accepted. Resume to retry only blocked shots.");
+          throw new Error("Image generation or QA unavailable for " + blocked.sort().join(", ") + "; no unverified panel was accepted.");
         }
         await p.write("shots/.done", new Date().toISOString());
         break;
@@ -586,7 +595,7 @@ export class Production {
   /** Draw one panel, through the continuity supervisor when QA is on. */
   private async drawShot(shot: Shot, ctx: PanelContext, recheck = false): Promise<boolean> {
     if (this.cfg.qa) {
-      const report = await drawSupervisedPanel(ctx, shot, { recheck });
+      const report = await drawPanelUntilAccepted(ctx, shot, { recheck, shouldStop: () => this.stopRequested });
       this.countQA(report);
       return report.passed;
     }

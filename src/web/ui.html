@@ -301,7 +301,7 @@ function settingsForm(s = {}) {
   <section class="sect">
     <h3><span>6</span> Quality control</h3>
     ${toggle("sQa", s.qa !== false, "AI art check + automatic redraw",
-      "Strict vision checks reject defects and low individual scores. The director automatically edits, redraws, or simplifies failed panels. Exhausted shots block rendering rather than passing bad art.",
+      "Strict vision checks reject defects and low individual scores. The director automatically edits, redraws, or simplifies failed panels and starts another repair round until they pass. Stop cancels the run; unavailable providers are reported instead of passing unchecked art.",
       `onchange="document.getElementById('sQa').dataset.touched=1"`)}
   </section>`;
 }
@@ -574,7 +574,7 @@ function controls(info) {
   const nextTxt = next ? ` <span class="sub">from ${LABEL[next.stage]}${next.count ? ` (${next.count.done}/${next.count.total})` : ""}</span>` : "";
   const doneStages = info.stages.filter((s) => s.done).map((s) => s.stage);
   return `<div class="row controls">
-      <button class="btn primary" ${running || (all && !legacyQA) ? "disabled" : ""} onclick="run()">${legacyQA ? "Recheck & repair panels ▶" : all ? "✓ Complete" : any ? `Continue ▶${nextTxt}` : "Direct ▶"}</button>
+      <button class="btn primary" ${running || (all && !legacyQA) ? "disabled" : ""} onclick="run()">${legacyQA ? "Continue ▶" : all ? "✓ Complete" : any ? `Continue ▶${nextTxt}` : "Direct ▶"}</button>
       <span class="redo"><select id="fromStage" ${running || !any ? "disabled" : ""} onchange="redoPreview()">${doneStages.map((s, i) => `<option value="${s}" ${i === doneStages.length - 1 ? "selected" : ""}>${LABEL[s]}</option>`).join("")}</select>
       <button class="btn" ${running || !any ? "disabled" : ""} onclick="redo()">Redo from here</button></span>
       <button class="btn" ${running || !info.timeline ? "disabled" : ""} onclick="run('render')" title="Rebuild the video from the finished panels, voice and music. No AI calls, free.">Rebuild video only</button>

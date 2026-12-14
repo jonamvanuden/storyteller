@@ -59,23 +59,49 @@ describe("strict panel QA", () => {
     expect(existsSync(path.join(dir, "shots/.done"))).toBe(true);
   }, 120_000);
 
-  it("blocks exhausted shots without approval; resume retries only unfinished shots", async () => {
+  it("automatically continues exhausted quality rounds without approval, keeping all attempt history", async () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "st-strict-block-"));
     const wrong = { score: 9, issues: ["wrong_content"] };
     const { fetchImpl, calls } = fakeDeepInfra({ reviews: { shot_002: [wrong, wrong, wrong] } });
     const limited = { ...cfg, qaRetries: 2 };
     await Production.create(dir, SCRIPT, limited, fetchImpl);
     const prod = new Production(dir, limited, fetchImpl, () => {});
-    await expect(prod.run({ to: "panels" })).rejects.toThrow("QA exhausted for shot_002");
-    expect(report(dir, "shot_002").passed).toBe(false);
-    expect(existsSync(panel(dir, "shot_002"))).toBe(false);
-    expect(existsSync(path.join(dir, "shots/.done"))).toBe(false);
+    await prod.run({ to: "panels" });
+    const repaired = report(dir, "shot_002");
+    expect(repaired.passed).toBe(true);
+    expect(repaired.attempts.map((a) => a.attempt)).toEqual([1, 2, 3, 4]);
+    expect(repaired.attempts[3]!.fix).toContain("New repair round");
+    expect(repaired.chosen).toBe(4);
+    expect(calls.vision.filter((v) => v.shot === "shot_002")).toHaveLength(4);
+    expect(calls.vision.filter((v) => v.shot === "shot_003")).toHaveLength(1);
     expect(existsSync(panel(dir, "shot_003"))).toBe(true);
+    expect(existsSync(path.join(dir, "shots/.done"))).toBe(true);
     const before = calls.vision.length;
     await prod.run({ to: "panels" });
-    expect(calls.vision.slice(before).map((v) => v.shot)).toEqual(["shot_002"]);
-    expect(report(dir, "shot_002").passed).toBe(true);
-    expect(existsSync(path.join(dir, "shots/.done"))).toBe(true);
+    expect(calls.vision.length).toBe(before);
+  }, 120_000);
+
+  it("stops between repair rounds and resumes without discarding previous rejected attempts", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "st-strict-stop-"));
+    const wrong = { score: 9, issues: ["wrong_content"] };
+    const { fetchImpl, calls } = fakeDeepInfra({ reviews: { shot_002: [wrong, wrong, wrong] } });
+    const limited = { ...cfg, qaRetries: 2, panelConcurrency: 1 };
+    await Production.create(dir, SCRIPT, limited, fetchImpl);
+    const prod = new Production(dir, limited, fetchImpl, (line) => {
+      if (line.includes("shot_002: still below standard")) prod.stop();
+    });
+    await expect(prod.run({ to: "panels" })).rejects.toThrow("stopped by you");
+    const rejected = report(dir, "shot_002");
+    expect(rejected.passed).toBe(false);
+    expect(rejected.attempts.map((a) => a.attempt)).toEqual([1, 2, 3]);
+    expect(existsSync(panel(dir, "shot_002"))).toBe(false);
+    expect(existsSync(panel(dir, "shot_001"))).toBe(true);
+    const before = calls.vision.filter((v) => v.shot === "shot_001").length;
+    await new Production(dir, limited, fetchImpl, () => {}).run({ to: "panels" });
+    const accepted = report(dir, "shot_002");
+    expect(accepted.passed).toBe(true);
+    expect(accepted.attempts.map((a) => a.attempt)).toEqual([1, 2, 3, 4]);
+    expect(calls.vision.filter((v) => v.shot === "shot_001").length).toBe(before);
   }, 120_000);
 
   it("rechecks a legacy panel on resume without redrawing an acceptable image", async () => {
@@ -100,7 +126,7 @@ describe("strict panel QA", () => {
     const { fetchImpl } = fakeDeepInfra({ visionDown: true });
     const logs: string[] = [];
     await Production.create(dir, SCRIPT, cfg, fetchImpl);
-    await expect(new Production(dir, cfg, fetchImpl, (m) => logs.push(m)).run({ to: "panels" })).rejects.toThrow("QA exhausted");
+    await expect(new Production(dir, cfg, fetchImpl, (m) => logs.push(m)).run({ to: "panels" })).rejects.toThrow("Image generation or QA unavailable");
     for (let i = 1; i <= 6; i++) {
       const id = "shot_00" + i;
       expect(existsSync(panel(dir, id))).toBe(false);

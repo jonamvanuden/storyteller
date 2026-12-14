@@ -80,4 +80,22 @@ describe("opening-frame tournament", () => {
     expect(report.ranking?.method).toBe("vision");
     expect(readFileSync(path.join(dir,"shots/shot_001.png")).equals(readFileSync(path.join(dir,report.attempts[4]!.file)))).toBe(true);
   }, 120_000);
+  it("automatically starts another hook tournament when every initial candidate is rejected", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "st-hook-continue-"));
+    const generic = { score: 10, issues: [], genericPremise: true, missingPremiseEvidence: true };
+    const { fetchImpl, calls } = fakeDeepInfra({ reviews: { shot_001: Array.from({ length: 5 }, () => generic) } });
+    const cfg = { apiKey: "test", width: 360, height: 640, fps: 12, concurrency: 1, engine: "ffmpeg" as const, musicMode: "none" as const, qa: true, qaRetries: 0, pacing: "fast" as const };
+    const logs: string[] = [];
+    await Production.create(dir, SCRIPT, cfg, fetchImpl);
+    await new Production(dir, cfg, fetchImpl, (line) => logs.push(line)).run({ to: "panels" });
+    const report = JSON.parse(readFileSync(path.join(dir, "shots/.qa/shot_001.json"), "utf8")) as QAReport;
+    expect(report.passed).toBe(true);
+    expect(report.attempts).toHaveLength(10);
+    expect(report.attempts.map((a) => a.attempt)).toEqual(Array.from({ length: 10 }, (_, i) => i + 1));
+    expect(report.attempts.slice(0, 5).every((a) => !a.review?.pass)).toBe(true);
+    expect(report.chosen).toBeGreaterThan(5);
+    expect(calls.vision.filter((v) => v.shot === "shot_001")).toHaveLength(10);
+    expect(logs.some((line) => line.includes("shot_001: still below standard") && line.includes("automatically continuing"))).toBe(true);
+  }, 120_000);
+
 });

@@ -32,21 +32,21 @@ describe("Studio project controls", () => {
     expect(controls(paused)).toContain("Continue ▶");
     expect(statusCard(paused, "panels")).toContain("Paused before panels");
   });
-  it("offers recheck for completed legacy or rejected QA reports", () => {
+  it("uses the ordinary Continue action for completed legacy or rejected QA reports", () => {
     const legacy = fixture([true, true, true]);
-    expect(controls(legacy)).toContain("Recheck & repair panels ▶");
+    expect(controls(legacy)).toContain("Continue ▶");
     expect(statusCard(legacy, "render")).toContain("Film ready");
     const rejected = fixture([true, true, true], { qa: { shot_001: { version: 3, passed: false } } });
-    expect(controls(rejected)).toContain("Recheck & repair panels ▶");
+    expect(controls(rejected)).toContain("Continue ▶");
   });
   it("leaves accepted and QA-disabled films complete, including server defaults", () => {
     const passed = fixture([true, true, true], { qa: { shot_001: { version: 3, passed: true } } });
     const disabled = fixture([true, true, true], { qaEnabled: false });
     expect(controls(passed)).toContain("✓ Complete");
     expect(controls(disabled)).toContain("✓ Complete");
-    expect(controls(disabled)).not.toContain("Recheck & repair panels");
+    expect(controls(disabled)).not.toContain("Continue ▶");
   });
-  it("disables recheck during a running job", () => {
+  it("disables Continue during a running job", () => {
     const running = fixture([true, true, true], { job: { running: true } });
     expect(controls(running)).toMatch(/class="btn primary" disabled/);
   });

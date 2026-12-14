@@ -205,25 +205,47 @@ export function planRepair(attempts: Attempt[], hasChars: boolean, lastAttempt: 
   return { strategy: "redraw", mode, fix: baseFix };
 }
 
-/** Only verified candidates become final panels; existing panels may be rechecked without regenerating them. */
-export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot, opts: { recheck?: boolean } = {}): Promise<QAReport> {
+export interface RepairRoundOptions {
+  recheck?: boolean;
+  /** Earlier rejected attempts, kept for diagnosis, strategy selection and Studio history. */
+  previousAttempts?: Attempt[];
+}
+
+/** One bounded round; production invokes further rounds automatically until a panel passes. */
+export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot, opts: RepairRoundOptions = {}): Promise<QAReport> {
   if (isHookShot(shot)) return drawHookTournament(ctx, shot, opts);
   const { project, cfg, log } = ctx;
   const { chars } = shotCast(shot, ctx.cast, ctx.world);
-  const attempts: Attempt[] = [];
+  const attempts: Attempt[] = [...(opts.previousAttempts ?? [])];
+  const offset = attempts.length;
   const final = "shots/" + shot.id + ".png";
   const reportPath = "shots/.qa/" + shot.id + ".json";
   const retryLimit = () => Math.max(0, Math.min(30, Math.floor(Number.isFinite(cfg.qaRetries) ? cfg.qaRetries : 0))) + (isHookShot(shot) ? HOOK_EXTRA_RETRIES : 0);
-  const rechecking = Boolean(opts.recheck && project.has(final));
+  const rechecking = Boolean(offset === 0 && opts.recheck && project.has(final));
   let budget = 1 + retryLimit() + Number(rechecking);
   for (let n = 0; n < budget; n++) {
     budget = Math.min(budget, 1 + retryLimit() + Number(rechecking));
     if (n >= budget) break;
-    const out = "shots/.qa/" + shot.id + "-a" + (n + 1) + ".png";
+    const number = offset + n + 1;
+    const out = "shots/.qa/" + shot.id + "-a" + number + ".png";
     const fallback = Boolean(cfg.editFallbackModel && (cfg.imageProvider === "local" || cfg.editFallbackModel !== cfg.editModel));
-    const plan = n === 0 ? undefined : planRepair(attempts, chars.length > 0, n === budget - 1, fallback);
-    const strategy: RepairStrategy = n === 0 ? (rechecking ? "recheck" : "initial") : plan!.strategy;
-    const a: Attempt = { attempt: n + 1, mode: plan?.mode ?? (chars.length ? "sheet" : "text"), strategy, file: out, fix: plan?.fix, review: null };
+    const plan = number === 1 ? undefined : planRepair(attempts, chars.length > 0, n === budget - 1, fallback);
+    // After an exhausted round deliberately vary the camera/composition rather than replay the same repair.
+    if (offset > 0 && plan) {
+      const approaches = [
+        "Stage the key event as a direct, close view of its visible cause.",
+        "Stage the same event from a clean side view with one dominant subject and minimal background.",
+        "Show the essential evidence in a bold detail or reaction with its cause in the same scene.",
+        "Use an alternate simple perspective, preserving the required characters, objects and action.",
+      ];
+      plan.fix += " New repair round: " + approaches[(number - 1) % approaches.length] + " Do not repeat the rejected composition.";
+      if (plan.source && !project.has(plan.source.file)) {
+        plan.source = undefined;
+        if (plan.strategy === "repair") plan.strategy = "reframe";
+      }
+    }
+    const strategy: RepairStrategy = number === 1 ? (rechecking ? "recheck" : "initial") : plan!.strategy;
+    const a: Attempt = { attempt: number, mode: plan?.mode ?? (chars.length ? "sheet" : "text"), strategy, file: out, fix: plan?.fix, review: null };
     await project.remove(out);
     try {
       if (strategy === "recheck") await project.write(out, await fs.readFile(project.p(final)));
@@ -257,7 +279,7 @@ export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot, opts: {
     attempts.push(a);
     const r = a.review;
     if (r?.pass) {
-      log("  ✓ " + shot.id + ": " + (n > 0 ? "fixed on attempt " + (n + 1) + " (score " + r.score + ")" : "art check passed (" + r.score + "/10)"));
+      log("  ✓ " + shot.id + ": " + (number > 1 ? "fixed on attempt " + number + " (score " + r.score + ")" : "art check passed (" + r.score + "/10)"));
       break;
     }
     if (!r) break;
@@ -271,7 +293,7 @@ export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot, opts: {
   if (passed) await fs.copyFile(project.p(passed.file), project.p(final));
   else {
     await project.remove(final);
-    log("  ⚠ " + shot.id + ": QA exhausted after " + attempts.length + " attempt(s); no panel accepted");
+    log("  ⚠ " + shot.id + ": repair round finished after " + attempts.length + " total attempt(s); no panel accepted yet");
   }
   await project.writeJson(reportPath, report);
   return report;
@@ -280,12 +302,13 @@ const score = (a: Attempt) => a.review ? a.review.score - a.review.issues.length
 
 
 /** Compete across ideas first, then polish the strongest validated one. Never trade evidence for easy geometry. */
-export async function drawHookTournament(ctx: PanelContext, original: Shot, opts: { recheck?: boolean } = {}): Promise<QAReport> {
+export async function drawHookTournament(ctx: PanelContext, original: Shot, opts: RepairRoundOptions = {}): Promise<QAReport> {
   const { project, cfg, log } = ctx;
   const final = "shots/" + original.id + ".png";
   const reportPath = "shots/.qa/" + original.id + ".json";
-  const attempts: Attempt[] = [];
-  const rechecking = Boolean(opts.recheck && project.has(final));
+  const attempts: Attempt[] = [...(opts.previousAttempts ?? [])];
+  const offset = attempts.length;
+  const rechecking = Boolean(offset === 0 && opts.recheck && project.has(final));
   const limit = () => Math.max(HOOK_CONCEPT_COUNT + HOOK_POLISH_COUNT, 1 + HOOK_EXTRA_RETRIES + Math.max(0, Math.min(30, Math.floor(Number.isFinite(cfg.qaRetries) ? cfg.qaRetries : 0)))) + Number(rechecking);
   let budget = limit();
   let concepts: HookConcept[] = [];
@@ -337,8 +360,9 @@ export async function drawHookTournament(ctx: PanelContext, original: Shot, opts
       }
     }
     const shot = applyHookConcept(original, concept);
-    const out = "shots/.qa/" + original.id + "-a" + (n + 1) + ".png";
-    const a: Attempt = { attempt: n + 1, mode: shot.characters.length ? "sheet" : "text", strategy, concept, file: out, fix, review: null };
+    const number = offset + n + 1;
+    const out = "shots/.qa/" + original.id + "-a" + number + ".png";
+    const a: Attempt = { attempt: number, mode: shot.characters.length ? "sheet" : "text", strategy, concept, file: out, fix, review: null };
     await project.remove(out);
     try {
       if (existing) await project.write(out, await fs.readFile(project.p(final)));
@@ -379,8 +403,50 @@ export async function drawHookTournament(ctx: PanelContext, original: Shot, opts
     log("  ✓ " + original.id + ": hook tournament winner " + winner.attempt + "/" + attempts.length + " — " + ranking!.reason);
   } else {
     await project.remove(final);
-    log("  ⚠ " + original.id + ": no hook passed the strict premise/impact gate");
+    log("  ⚠ " + original.id + ": no hook passed the strict premise/impact gate in this round");
   }
   await project.writeJson(reportPath, report);
   return report;
+}
+
+
+/**
+ * Autonomous production loop. The configured retry budget is per round, never a quality cutoff.
+ * Carry rejected candidates and their critiques forward; the round functions retain their
+ * escalation rules and publish only verified panels. Provider failures are not quality failures:
+ * if the round ends without a verdict, return its report so production can surface the error
+ * rather than spend indefinitely on drawings that cannot be checked.
+ */
+export async function drawPanelUntilAccepted(
+  ctx: PanelContext, shot: Shot, opts: { recheck?: boolean; shouldStop?: () => boolean } = {},
+): Promise<QAReport> {
+  const { project, log } = ctx;
+  const reportPath = "shots/.qa/" + shot.id + ".json";
+  let history: Attempt[] = [];
+  if (opts.recheck && project.has(reportPath)) {
+    try {
+      const prior = await project.readJson<QAReport>(reportPath);
+      if (prior.version === requiredPanelVersion(shot) && !prior.passed && Array.isArray(prior.attempts) &&
+          prior.attempts.every((a, i) => a.attempt === i + 1)) history = prior.attempts;
+    } catch { /* old or incomplete report: start with a fresh round */ }
+  }
+  for (let round = 1; ; round++) {
+    if (opts.shouldStop?.()) throw new StoppedError();
+    const previousCount = history.length;
+    const report = await drawSupervisedPanel(ctx, shot, {
+      recheck: round === 1 && opts.recheck, previousAttempts: history,
+    });
+    if (opts.shouldStop?.()) throw new StoppedError();
+    if (report.passed) return report;
+    const newAttempts = report.attempts.slice(previousCount);
+    // The existing provider retries/fallback have been exhausted. Never call this a passed panel,
+    // but do not spin forever on an unavailable model, invalid key or failed image transport.
+    if (!newAttempts.length || !newAttempts.at(-1)?.review) {
+      log("  ⚠ " + shot.id + ": image generation or QA unavailable; no rejected panel accepted");
+      return report;
+    }
+    history = report.attempts;
+    log("  ↻ " + shot.id + ": still below standard after " + history.length +
+      " attempt(s) — automatically continuing repair round " + (round + 1));
+  }
 }
