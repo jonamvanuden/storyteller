@@ -41,6 +41,8 @@ interface Job {
 }
 
 const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "pacing", "maxShots", "retentionRewrite", "hookRewrite", "artStyle", "imageProvider", "imageServer", "imageFallbackMinutes", "musicProvider"] as const;
+/** Defaults for NEW Studio films; explicit settings and existing projects stay unchanged. */
+const NEW_FILM_DEFAULTS = { speechSpeed: 1.2, retentionRewrite: true, hookRewrite: true, musicVolume: 0.5 } as const;
 const MUSIC_KEYS = ["musicMode", "musicHint", "music"] as const;
 const AUDIO_EXT = [".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"];
 
@@ -132,9 +134,11 @@ export function createStudio(opts: StudioOptions) {
     const prod = production(id);
     const j = job(id);
     const files = await listFiles(dir);
+    const title = await workingTitle(p, id);
     return {
       id,
-      workingTitle: await workingTitle(p, id),
+      workingTitle: title,
+      downloadFilename: filmDownloadFilename(title, id),
       script: await p.readText("script.txt"),
       originalScript: p.has("script.original.txt") ? await p.readText("script.original.txt") : null,
       settings: await read("settings.json"),
@@ -209,7 +213,11 @@ export function createStudio(opts: StudioOptions) {
       const dir = projectDir(parts[1]);
       const file = path.resolve(dir, parts.slice(2).join("/"));
       if (!file.startsWith(dir + path.sep) || !existsSync(file) || !statSync(file).isFile()) throw new HttpError(404, "not found");
-      return serveFile(req, res, file);
+      // Only the explicit film download is an attachment. The video player keeps inline range streaming.
+      const attachment = url.searchParams.get("download") === "1" && file === path.join(dir, "renders", "film.mp4")
+        ? filmDownloadFilename(await workingTitle(new Project(dir), parts[1]), parts[1])
+        : undefined;
+      return serveFile(req, res, file, attachment);
     }
 
     if (parts[0] !== "api") throw new HttpError(404, "not found");
@@ -233,6 +241,7 @@ export function createStudio(opts: StudioOptions) {
           const tracks = await new MusicLibrary(c.musicLibrary).list();
           return { dir: c.musicLibrary, count: tracks.length, default: c.musicMode === "library" };
         })(),
+        newFilmDefaults: NEW_FILM_DEFAULTS,
         stages: STAGES,
         depends: DEPENDS_ON,
         artStyles: Object.values(ART_STYLES).map((a) => ({ id: a.id, label: a.label, description: a.description })),
@@ -251,7 +260,7 @@ export function createStudio(opts: StudioOptions) {
         if (!script) throw new HttpError(400, "script is empty");
         const id = uniqueId(root, slug(String(body.name || script.split(/\s+/).slice(0, 5).join(" "))));
         const p = await Project.create(projectDir(id), script);
-        await p.writeJson("settings.json", pickSettings(body.settings));
+        await p.writeJson("settings.json", { ...NEW_FILM_DEFAULTS, ...pickSettings(body.settings) });
         // the folder name is a slug of it; keep what was typed to show above the AI's title
         const typed = String(body.name ?? "").trim();
         if (typed) await p.writeJson("meta.json", { workingTitle: typed.slice(0, 120) });
@@ -517,7 +526,13 @@ async function listFiles(dir: string) {
   return out;
 }
 
-function serveFile(req: http.IncomingMessage, res: http.ServerResponse, file: string) {
+function serveFile(req: http.IncomingMessage, res: http.ServerResponse, file: string, attachment?: string) {
+  if (attachment) {
+    // RFC 6266 UTF-8 filename plus an ASCII fallback for older clients.
+    const ascii = attachment.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+    const encoded = encodeURIComponent(attachment).replace(/['()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
+    res.setHeader("Content-Disposition", `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`);
+  }
   const size = statSync(file).size;
   const type = MIME[path.extname(file).toLowerCase()] ?? "application/octet-stream";
   const range = req.headers.range?.match(/bytes=(\d*)-(\d*)/);
@@ -533,6 +548,15 @@ function serveFile(req: http.IncomingMessage, res: http.ServerResponse, file: st
 }
 
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "film";
+
+/** Preserve the title, not the slug or AI title, while making a portable filename. */
+export function filmDownloadFilename(title: string, fallback = "film"): string {
+  const clean = (s: string) => s.replace(/[\x00-\x1f\x7f<>:"/\\|?*]/g, "_").trim()
+    .replace(/\.(mp4|mpg|mpeg)$/i, "").replace(/[. ]+$/g, "").trim();
+  let name = clean(title) || clean(fallback) || "film";
+  if (/^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(\.|$)/i.test(name)) name = "_" + name;
+  return Array.from(name).slice(0, 120).join("").replace(/[. ]+$/g, "") + ".mp4";
+}
 
 /** What you typed as working title when creating the film; older films (and untitled ones) show their folder name. */
 async function workingTitle(p: Project, id: string): Promise<string> {

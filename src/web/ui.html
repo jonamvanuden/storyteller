@@ -191,6 +191,7 @@ async function health() {
   try {
     const h = await api("/api/health");
     state.models = h.models || {};
+    state.newFilmDefaults = h.newFilmDefaults || {};
     state.depends = h.depends || {};
     state.artStyles = h.artStyles || [];
     state.runpod = h.runpod || { configured: false, default: false };
@@ -383,11 +384,11 @@ function showNew() {
       <section class="sect">
         <h3><span>★</span> Script</h3>
         <div class="field"><label>Working title <i>optional</i></label><input type="text" id="nName" placeholder="the-last-employee">
-          <div class="help">Only used as the folder name. The AI gives the film its real title.</div></div>
+          <div class="help">Used for the project folder and downloaded video filename. The AI gives the film its story title.</div></div>
         <div class="field"><label>Script</label><textarea class="script" id="nScript" placeholder="In 2035, humanity no longer needed to work. At least, that was the promise…"></textarea>
           <div class="help">The text the narrator reads, word for word. About 150 words ≈ 1 minute of film.<span id="wordCount"></span></div></div>
       </section>
-      ${settingsForm()}
+      ${settingsForm({ speechSpeed: 1.2, retentionRewrite: true, hookRewrite: true, musicVolume: 0.5, ...state.newFilmDefaults })}
       <section class="sect go">
         <div class="row">
           <button class="btn primary big" onclick="createFilm(true)">Create &amp; direct ▶</button>
@@ -656,7 +657,7 @@ function tabFilm() {
   const tl = info.timeline;
   $("#tab").innerHTML = (src ? `<video class="video" controls src="${src}"></video>` : `<div class="empty">No film rendered yet. Hit <b>Direct</b> and it appears here.</div>`) +
     (tl ? `<div class="stats"><div><b>${tl.duration.toFixed(1)}s</b>length</div><div><b>${tl.shots.length}</b>shots</div><div><b>${tl.width}×${tl.height}</b>${tl.fps} fps</div>
-      ${src ? `<div><b><a href="${src}" download="${esc(info.id)}.mp4">↓</a></b>download</div>` : ""}</div>` : "") + musicPanel();
+      ${src ? `<div><b><a href="${src}&amp;download=1" download="${esc(info.downloadFilename || info.id + ".mp4")}">↓</a></b>download</div>` : ""}</div>` : "") + musicPanel();
 }
 function musicPanel() {
   const info = state.info, m = info.music, mode = info.settings?.musicMode || "ai";

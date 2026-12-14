@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { mkdtempSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { createStudio } from "../src/web/server.js";
+import { createStudio, filmDownloadFilename } from "../src/web/server.js";
 import { parseEnv } from "../src/env.js";
 import { SCRIPT, fakeDeepInfra } from "./fake-deepinfra.js";
 
@@ -11,6 +11,16 @@ describe("parseEnv", () => {
     expect(
       parseEnv(`# c\nDEEPINFRA_API_KEY=abc123\nexport A="x # y"\nB='q'\nC=v # note\n\nbad line\r\nD=`),
     ).toEqual({ DEEPINFRA_API_KEY: "abc123", A: "x # y", B: "q", C: "v", D: "" });
+  });
+});
+
+describe("film download filenames", () => {
+  it("uses the working title with a safe MP4 extension", () => {
+    expect(filmDownloadFilename("Last Employee")).toBe("Last Employee.mp4");
+    expect(filmDownloadFilename("AI: Über die Zukunft?")).toBe("AI_ Über die Zukunft_.mp4");
+    expect(filmDownloadFilename("My film.mpg")).toBe("My film.mp4");
+    expect(filmDownloadFilename("CON")).toBe("_CON.mp4");
+    expect(filmDownloadFilename("...", "old-project")).toBe("old-project.mp4");
   });
 });
 
@@ -52,10 +62,24 @@ describe("web studio", () => {
     expect(html).toContain("Storyteller Studio");
   });
 
+  it("publishes and persists defaults for new films, preserving explicit overrides", async () => {
+    const defaults = { speechSpeed: 1.2, retentionRewrite: true, hookRewrite: true, musicVolume: 0.5 };
+    const health = await api("/api/health");
+    expect(health.data.newFilmDefaults).toEqual(defaults);
+    const created = await api("/api/projects", { method: "POST", body: { name: "Defaults", script: SCRIPT, start: false } });
+    const id = created.data.id;
+    expect((await api(`/api/projects/${id}`)).data.settings).toEqual(defaults);
+    await api(`/api/projects/${id}`, { method: "DELETE" });
+    const custom = { speechSpeed: 0.9, retentionRewrite: false, hookRewrite: false, musicVolume: 0 };
+    const overridden = await api("/api/projects", { method: "POST", body: { name: "Overrides", script: SCRIPT, settings: custom, start: false } });
+    expect((await api(`/api/projects/${overridden.data.id}`)).data.settings).toEqual(custom);
+    await api(`/api/projects/${overridden.data.id}`, { method: "DELETE" });
+  });
+
   it("creates, directs, serves the film, redraws one shot", async () => {
     const created = await api("/api/projects", {
       method: "POST",
-      body: { name: "Last Employee", script: SCRIPT, settings: { width: 360, height: 640, styleHint: "noir manga", bogus: 1 }, start: true },
+      body: { name: "Last Employee", script: SCRIPT, settings: { width: 360, height: 640, styleHint: "noir manga", retentionRewrite: false, hookRewrite: false, speechSpeed: 1, musicVolume: 0.35, bogus: 1 }, start: true },
     });
     expect(created.status).toBe(201);
     const id = created.data.id;
@@ -67,7 +91,7 @@ describe("web studio", () => {
     const info = await waitIdle(id);
     expect(info.job.error).toBeNull();
     expect(info.stages.every((s: any) => s.done)).toBe(true);
-    expect(info.settings).toEqual({ width: 360, height: 640, styleHint: "noir manga" });
+    expect(info.settings).toEqual({ width: 360, height: 640, styleHint: "noir manga", retentionRewrite: false, hookRewrite: false, speechSpeed: 1, musicVolume: 0.35 });
     expect(info.files["renders/film.mp4"]).toBeTypeOf("number");
     expect(info.files["characters/daniel/master.png"]).toBeTypeOf("number");
     expect(info.timeline.width).toBe(360);
@@ -84,6 +108,14 @@ describe("web studio", () => {
     const ranged = await fetch(`${base}/files/${id}/renders/film.mp4`, { headers: { range: "bytes=0-99" } });
     expect(ranged.status).toBe(206);
     expect((await ranged.arrayBuffer()).byteLength).toBe(100);
+    expect(ranged.headers.get("content-disposition")).toBeNull();
+    expect(info.downloadFilename).toBe("Last Employee.mp4");
+    const download = await fetch(`${base}/files/${id}/renders/film.mp4?download=1`, { headers: { range: "bytes=0-99" } });
+    expect(download.status).toBe(206);
+    expect(download.headers.get("content-type")).toBe("video/mp4");
+    expect(download.headers.get("content-disposition")).toContain('filename="Last Employee.mp4"');
+    expect(download.headers.get("content-disposition")).toContain("filename*=UTF-8''Last%20Employee.mp4");
+    expect((await download.arrayBuffer()).byteLength).toBe(100);
     expect((await fetch(`${base}/files/${id}/../../etc/passwd`)).status).toBe(404);
 
     const list = await api("/api/projects");
