@@ -245,6 +245,7 @@ export class Production {
     const c = this.cfg;
     const art = getArtStyle(c.artStyle);
     this.log(`🎬 ${this.project.id} · art style ${art.label} · quality ${c.quality} · pacing ${c.pacing} · ${c.width}×${c.height} · renderer ${c.engine}`);
+    this.log(`   🖼 image generation: ${imageGenLabel(c)}`);
     this.log(`   models: director ${shortModel(c.llmModel)} · images ${shortModel(c.imageModel)}${c.imageProvider === "local" ? ` (local @ ${c.imageBaseUrl})` : ""} · characters ${c.editModel ? shortModel(c.editModel) : "off"} · voice ${shortModel(c.ttsModel)} (${c.voice}) · music ${c.musicMode === "ai" ? shortModel(c.musicModel) : c.musicMode} · art check ${c.qa ? `${shortModel(c.qaModel)}, ${c.qaRetries} redraws` : "off"}`);
   }
 
@@ -270,6 +271,8 @@ export class Production {
     // (With dependency-based invalidation an earlier stage in the list can be missing too.)
     const fromIdx = 0;
     const toIdx = opts.to ? STAGES.indexOf(opts.to) : STAGES.length - 1;
+    if (this.cfg.imageProvider === "local" && this.cfg.imageServer === "runpod" && !this.cfg.imageBaseUrl)
+      throw new Error("Image generation is set to RunPod, but no RunPod URL is set: put STORYTELLER_RUNPOD_URL (and STORYTELLER_RUNPOD_KEY) in .env and restart, or pick Local PC / DeepInfra");
     if (opts.from) await this.invalidate(opts.from);
     const t0 = Date.now();
     this.header();
@@ -674,4 +677,10 @@ const stripUndef = <T extends object>(o: T) =>
 
 export async function readScript(file: string) {
   return fs.readFile(file, "utf8");
+}
+
+/** Where this film's images are drawn, for the log: "Local PC (http://127.0.0.1:8000)", "RunPod (…)" or "DeepInfra (paid per image)". */
+export function imageGenLabel(c: Pick<StorytellerConfig, "imageProvider" | "imageServer" | "imageBaseUrl">) {
+  if (c.imageProvider !== "local") return "DeepInfra (paid per image)";
+  return `${c.imageServer === "runpod" ? "RunPod" : "Local PC"} (${c.imageBaseUrl || "no URL set"})`;
 }

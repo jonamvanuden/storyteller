@@ -190,15 +190,20 @@ and `POST /v1/images/edits` (multipart with an `image` reference) for character-
 Image calls are queued one at a time (`STORYTELLER_IMAGE_CONCURRENCY=1`) so a single GPU isn't flooded; the rest of
 the pipeline still runs in parallel. Set `STORYTELLER_EDIT_FALLBACK_MODEL` to let a failed local edit retry on DeepInfra.
 
-**Default: Klein 4B on your own PC.** Images (portraits, backgrounds, panels) go to the
-[serverless_klein4b](https://github.com/jonamvanuden/serverless_klein4b) worker's `server.py` running locally (same API) at
-`http://127.0.0.1:8000`, unless `STORYTELLER_IMAGE_URL` points elsewhere. In the studio, **Draw images with Klein 4B on my PC**
-(under *Look & quality*) switches it per film; untick it (or set `STORYTELLER_IMAGE_PROVIDER=deepinfra`) to draw on DeepInfra.
-Story, art check, narrator and music stay on DeepInfra. If the server isn't up, the log says so (*the image server on your
-PC … is not answering: start Klein 4B there*) and waits.
+**Image generation: LOCAL / RUNPOD / DEEPINFRA.** Each film picks where its portraits, backgrounds and panels are drawn, in
+the studio's *Image generation* dropdown (under *Look & quality*); the film log starts with `🖼 image generation: …` and
+the status card shows a 🖼 badge while it runs, so you always see where the images go.
 
-**RunPod:** the same worker runs as a RunPod endpoint: put `STORYTELLER_IMAGE_URL=https://<ENDPOINT_ID>.api.runpod.ai` and
-`STORYTELLER_IMAGE_KEY=<RunPod API key>` in `.env`. Keep-warm and the RunPod GPU-queue messages only apply to RunPod URLs.
+| Choice | Server | `.env` |
+|---|---|---|
+| LOCAL (default) | Klein 4B on your PC: the [serverless_klein4b](https://github.com/jonamvanuden/serverless_klein4b) worker's `server.py` | `STORYTELLER_LOCAL_URL` (default `http://127.0.0.1:8000`) |
+| RUNPOD | the same worker as a RunPod load-balancer endpoint | `STORYTELLER_RUNPOD_URL=https://<ENDPOINT_ID>.api.runpod.ai`, `STORYTELLER_RUNPOD_KEY=<RunPod API key>` |
+| DEEPINFRA | DeepInfra, paid per image (and per redraw) | your DeepInfra key |
+
+Story, art check, narrator and music stay on DeepInfra in every case. RUNPOD is greyed out until a RunPod URL is set, and a
+film set to RUNPOD without one stops before anything runs. Keep-warm and the RunPod GPU-queue messages only apply to RunPod.
+An older `.env` with only `STORYTELLER_IMAGE_URL` / `STORYTELLER_IMAGE_KEY` still works: a RunPod URL there counts as
+RUNPOD, anything else as LOCAL. `STORYTELLER_IMAGE_PROVIDER=deepinfra` makes DeepInfra the default for new films.
 
 **The first shot** is the thumbnail and decides whether anyone stays. The storyboard director must build it around the
 story's premise (its central object or situation) and one burning question, and writes a 2–6 word `hookText` for it.

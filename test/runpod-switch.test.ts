@@ -7,7 +7,7 @@ import { Production } from "../src/pipeline.js";
 import { createStudio } from "../src/web/server.js";
 import { SCRIPT, fakeDeepInfra } from "./fake-deepinfra.js";
 
-const KEYS = ["STORYTELLER_IMAGE_PROVIDER", "STORYTELLER_IMAGE_URL", "STORYTELLER_IMAGE_KEY"];
+const KEYS = ["STORYTELLER_IMAGE_PROVIDER", "STORYTELLER_IMAGE_URL", "STORYTELLER_IMAGE_KEY", "STORYTELLER_LOCAL_URL", "STORYTELLER_LOCAL_KEY", "STORYTELLER_RUNPOD_URL", "STORYTELLER_RUNPOD_KEY", "STORYTELLER_IMAGE_SERVER"];
 const RUNPOD = "https://abc123.api.runpod.ai";
 afterEach(() => {
   KEYS.forEach((k) => delete process.env[k]);
@@ -93,9 +93,76 @@ describe("RunPod image switch: studio", () => {
     expect(JSON.parse(readFileSync(path.join(dir, a.data.id, "settings.json"), "utf8")).imageProvider).toBe("deepinfra");
   });
 
-  it("the UI has the checkbox and sends it", async () => {
+  it("the UI has the Image generation dropdown (LOCAL / RUNPOD / DEEPINFRA) and sends it", async () => {
     const html = await (await fetch(base + "/")).text();
-    expect(html).toContain("Use RunPod image gen");
-    expect(html).toContain('imageProvider: $("#sRunpod")?.checked ? "local" : "deepinfra"');
+    expect(html).toContain('id="sImageGen"');
+    expect(html).toContain("LOCAL: Klein 4B on my PC");
+    expect(html).toContain("RUNPOD: my Klein endpoint");
+    expect(html).toContain("DEEPINFRA: paid per image");
+    expect(html).toContain('imageProvider: $("#sImageGen").value === "deepinfra" ? "deepinfra" : "local"');
+    expect(html).toContain('imageServer: $("#sImageGen").value === "runpod" ? "runpod"');
+  });
+
+  it("saves the image server per film, drops nonsense, and reports both servers", async () => {
+    process.env.STORYTELLER_LOCAL_URL = "http://127.0.0.1:8000";
+    process.env.STORYTELLER_RUNPOD_URL = RUNPOD;
+    const h = await (await fetch(base + "/api/health")).json();
+    expect(h.imageServers).toEqual({ pc: "http://127.0.0.1:8000", runpod: RUNPOD, default: "pc" });
+    const a = await post("/api/projects", { name: "rp server", script: SCRIPT, settings: { imageProvider: "local", imageServer: "runpod" } });
+    expect(JSON.parse(readFileSync(path.join(dir, a.data.id, "settings.json"), "utf8")).imageServer).toBe("runpod");
+    const b = await post("/api/projects", { name: "rp server bad", script: SCRIPT, settings: { imageProvider: "local", imageServer: "evil" } });
+    expect(JSON.parse(readFileSync(path.join(dir, b.data.id, "settings.json"), "utf8")).imageServer).toBeUndefined();
+    const info = await (await fetch(`${base}/api/projects/${a.data.id}`)).json();
+    expect(info.imageProvider).toBe("local");
+    expect(info.imageServer).toBe("runpod");
+  });
+});
+
+describe("Image generation: LOCAL / RUNPOD / DEEPINFRA", () => {
+  it("LOCAL and RUNPOD each use their own URL and key", () => {
+    process.env.STORYTELLER_LOCAL_URL = "http://127.0.0.1:8000";
+    process.env.STORYTELLER_RUNPOD_URL = RUNPOD;
+    process.env.STORYTELLER_RUNPOD_KEY = "rp_key";
+    const pc = loadConfig({ apiKey: "di", imageProvider: "local", imageServer: "pc" });
+    expect(pc.imageBaseUrl).toBe("http://127.0.0.1:8000");
+    expect(pc.imageApiKey).toBe("");
+    expect(pc.keepWarmSeconds).toBe(0);
+    const rp = loadConfig({ apiKey: "di", imageProvider: "local", imageServer: "runpod" });
+    expect(rp.imageBaseUrl).toBe(RUNPOD);
+    expect(rp.imageApiKey).toBe("rp_key");
+    expect(rp.keepWarmSeconds).toBe(3);
+    const di = loadConfig({ apiKey: "di", imageProvider: "deepinfra", imageServer: "runpod" });
+    expect(di.imageBaseUrl).toBe("https://api.deepinfra.com");
+    expect(di.imageApiKey).toBe("di");
+  });
+
+  it("old .env with only STORYTELLER_IMAGE_URL keeps working: a RunPod URL is the RunPod server, anything else your PC", () => {
+    process.env.STORYTELLER_IMAGE_URL = RUNPOD;
+    process.env.STORYTELLER_IMAGE_KEY = "rp_key";
+    const rp = loadConfig({ apiKey: "di", imageProvider: "local" });
+    expect(rp.imageServer).toBe("runpod");
+    expect(rp.imageBaseUrl).toBe(RUNPOD);
+    const pc = loadConfig({ apiKey: "di", imageProvider: "local", imageServer: "pc" });
+    expect(pc.imageBaseUrl).toBe("http://127.0.0.1:8000"); // the RunPod URL is not your PC
+    process.env.STORYTELLER_IMAGE_URL = "http://192.168.1.5:8000";
+    const lan = loadConfig({ apiKey: "di", imageProvider: "local" });
+    expect(lan.imageServer).toBe("pc");
+    expect(lan.imageBaseUrl).toBe("http://192.168.1.5:8000");
+    expect(lan.imageApiKey).toBe("rp_key"); // STORYTELLER_IMAGE_KEY still goes with STORYTELLER_IMAGE_URL
+  });
+
+  it("RUNPOD without a URL stops before anything runs or is deleted, with a clear message", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "st-rp-nourl-"));
+    const { fetchImpl, calls } = fakeDeepInfra();
+    const prod = await Production.create(path.join(dir, "f"), SCRIPT, { apiKey: "di", engine: "ffmpeg", qa: false, imageProvider: "local", imageServer: "runpod" }, fetchImpl);
+    await expect(prod.run({ log: () => {} })).rejects.toThrow(/STORYTELLER_RUNPOD_URL/);
+    expect(calls.chat.length + calls.gen + calls.edit).toBe(0);
+  });
+
+  it("the film log says where images are drawn", async () => {
+    const { imageGenLabel } = await import("../src/pipeline.js");
+    expect(imageGenLabel({ imageProvider: "deepinfra", imageServer: "pc", imageBaseUrl: "https://api.deepinfra.com" })).toBe("DeepInfra (paid per image)");
+    expect(imageGenLabel({ imageProvider: "local", imageServer: "pc", imageBaseUrl: "http://127.0.0.1:8000" })).toBe("Local PC (http://127.0.0.1:8000)");
+    expect(imageGenLabel({ imageProvider: "local", imageServer: "runpod", imageBaseUrl: RUNPOD })).toBe(`RunPod (${RUNPOD})`);
   });
 });

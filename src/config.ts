@@ -12,6 +12,8 @@ export interface StorytellerConfig {
   imageModel: string;
   /** Where images and edits are drawn: "deepinfra" (cloud) or "local" (your own OpenAI-compatible image server). */
   imageProvider: "deepinfra" | "local";
+  /** With imageProvider "local": which image server, your own PC or your RunPod endpoint (see imageServerUrls). */
+  imageServer: ImageServer;
   /** Base URL of the image server. DeepInfra's API by default; e.g. http://127.0.0.1:8000 for a local server. */
   imageBaseUrl: string;
   /** Bearer key for the image server (DeepInfra key by default; usually empty for local). */
@@ -173,6 +175,27 @@ export function defaultImageProvider(env: NodeJS.ProcessEnv = process.env): "dee
   return "local";
 }
 
+export type ImageServer = "pc" | "runpod";
+
+/**
+ * The two Klein servers a film can pick in the studio's "Image generation" dropdown.
+ * PC: STORYTELLER_LOCAL_URL, else STORYTELLER_IMAGE_URL when it isn't a RunPod URL, else http://127.0.0.1:8000.
+ * RunPod: STORYTELLER_RUNPOD_URL (+ STORYTELLER_RUNPOD_KEY), else STORYTELLER_IMAGE_URL (+ STORYTELLER_IMAGE_KEY) when it is one.
+ */
+export function imageServerUrls(env: NodeJS.ProcessEnv = process.env) {
+  const v = (k: string) => env[k]?.trim() || "";
+  const generic = v("STORYTELLER_IMAGE_URL");
+  const genericIsRunpod = Boolean(generic) && isRunpodUrl(generic);
+  return {
+    pc: v("STORYTELLER_LOCAL_URL") || (generic && !genericIsRunpod ? generic : "") || "http://127.0.0.1:8000",
+    pcKey: v("STORYTELLER_LOCAL_KEY") || (generic && !genericIsRunpod ? v("STORYTELLER_IMAGE_KEY") : ""),
+    runpod: v("STORYTELLER_RUNPOD_URL") || (genericIsRunpod ? generic : ""),
+    runpodKey: v("STORYTELLER_RUNPOD_KEY") || v("STORYTELLER_IMAGE_KEY"),
+    /** the server a film uses when it doesn't pick one: STORYTELLER_IMAGE_SERVER, else RunPod only when STORYTELLER_IMAGE_URL is a RunPod URL */
+    default: (v("STORYTELLER_IMAGE_SERVER") === "runpod" || (v("STORYTELLER_IMAGE_SERVER") !== "pc" && genericIsRunpod) ? "runpod" : "pc") as ImageServer,
+  };
+}
+
 /** A RunPod serverless URL (idle timeout, cold starts, GPU queue) rather than a server on your own PC. */
 export function isRunpodUrl(url: string) {
   return /\.runpod\.(ai|net|io)\b/i.test(url);
@@ -192,6 +215,10 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
   const e = (k: string) => (env[k] === undefined || env[k] === "" ? undefined : env[k]);
   const imageProvider = o.imageProvider ?? defaultImageProvider(env);
   const local = imageProvider === "local";
+  const servers = imageServerUrls(env);
+  const imageServer: ImageServer =
+    o.imageServer === "pc" || o.imageServer === "runpod" ? o.imageServer : o.imageBaseUrl ? (isRunpodUrl(o.imageBaseUrl) ? "runpod" : "pc") : servers.default;
+  const imageUrl = o.imageBaseUrl ?? (imageServer === "runpod" ? servers.runpod : servers.pc);
   const apiKey = env.DEEPINFRA_API_KEY ?? env.DEEPINFRA_TOKEN ?? "";
   const baseUrl = env.DEEPINFRA_BASE_URL ?? "https://api.deepinfra.com";
   // A local server usually serves one model; it is used for both text-to-image and reference edits.
@@ -209,14 +236,15 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     imageProvider,
     // The image server URL/key only apply to the local/RunPod provider, so a project set to DeepInfra
     // really draws on DeepInfra even when .env also holds a RunPod URL.
-    imageBaseUrl: local ? e("STORYTELLER_IMAGE_URL") ?? "http://127.0.0.1:8000" : baseUrl,
-    imageApiKey: local ? e("STORYTELLER_IMAGE_KEY") ?? "" : apiKey,
+    imageServer,
+    imageBaseUrl: local ? imageUrl : baseUrl,
+    imageApiKey: local ? (imageServer === "runpod" ? servers.runpodKey : servers.pcKey) : apiKey,
     imageConcurrency: Number(e("STORYTELLER_IMAGE_CONCURRENCY") ?? (local ? 1 : 3)),
     // RunPod: a panel is ~3 s on the GPU but ~20 s in the art check; queue them all so the GPU never waits for a review
     panelConcurrency: Number(e("STORYTELLER_PANEL_CONCURRENCY") ?? (local ? 1000 : 3)),
     visionConcurrency: Number(e("STORYTELLER_VISION_CONCURRENCY") ?? 4),
     // only RunPod scales an idle worker down; a server on your PC needs no keep-warm
-    keepWarmSeconds: Number(e("STORYTELLER_KEEP_WARM_S") ?? (local && isRunpodUrl(e("STORYTELLER_IMAGE_URL") ?? o.imageBaseUrl ?? "") ? 3 : 0)),
+    keepWarmSeconds: Number(e("STORYTELLER_KEEP_WARM_S") ?? (local && isRunpodUrl(imageUrl) ? 3 : 0)),
     imageWaitMinutes: Number(e("STORYTELLER_IMAGE_WAIT_MINUTES") ?? 60),
     imageFallbackMinutes: Number(e("STORYTELLER_IMAGE_FALLBACK_MINUTES") ?? 0),
     fallbackImageModel: e("STORYTELLER_FALLBACK_IMAGE_MODEL") ?? "black-forest-labs/FLUX-2-klein-4b",

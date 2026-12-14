@@ -1,4 +1,4 @@
-import { defaultImageProvider, loadConfig } from "../config.js";
+import { defaultImageProvider, imageServerUrls, loadConfig } from "../config.js";
 import { MusicLibrary } from "../music-library.js";
 import http from "node:http";
 import { createReadStream, existsSync, promises as fs, statSync } from "node:fs";
@@ -39,7 +39,7 @@ interface Job {
   listeners: Set<http.ServerResponse>;
 }
 
-const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "pacing", "maxShots", "retentionRewrite", "artStyle", "imageProvider", "imageFallbackMinutes"] as const;
+const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "pacing", "maxShots", "retentionRewrite", "artStyle", "imageProvider", "imageServer", "imageFallbackMinutes"] as const;
 const MUSIC_KEYS = ["musicMode", "musicHint", "music"] as const;
 const AUDIO_EXT = [".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"];
 
@@ -162,6 +162,7 @@ export function createStudio(opts: StudioOptions) {
         problem: j.error ? explainProblem(j.error, { imageProvider: prod.cfg.imageProvider }) : null,
       },
       imageProvider: prod.cfg.imageProvider,
+      imageServer: prod.cfg.imageServer,
     };
   }
 
@@ -216,6 +217,11 @@ export function createStudio(opts: StudioOptions) {
         // "Use RunPod image gen": your own Klein endpoint (STORYTELLER_IMAGE_URL / STORYTELLER_IMAGE_KEY in .env)
         // Klein 4B on your own PC is the image server (STORYTELLER_IMAGE_URL, default localhost:8000)
         runpod: { configured: true, default: defaultImageProvider() === "local", url: process.env.STORYTELLER_IMAGE_URL || "http://127.0.0.1:8000" },
+        // the "Image generation" dropdown: Local PC / RunPod / DeepInfra (RunPod only when a RunPod URL is set)
+        imageServers: (() => {
+          const u = imageServerUrls();
+          return { pc: u.pc, runpod: u.runpod || null, default: u.default };
+        })(),
         library: await (async () => {
           const c = loadConfig(opts.baseConfig ?? {});
           const tracks = await new MusicLibrary(c.musicLibrary).list();
@@ -418,6 +424,7 @@ function pickSettings(input: unknown): Partial<StorytellerConfig> {
   const out: Record<string, unknown> = {};
   for (const k of SETTING_KEYS) if (o[k] !== undefined && o[k] !== "" && o[k] !== null) out[k] = o[k];
   if (out.imageProvider !== undefined && out.imageProvider !== "local" && out.imageProvider !== "deepinfra") delete out.imageProvider;
+  if (out.imageServer !== undefined && out.imageServer !== "pc" && out.imageServer !== "runpod") delete out.imageServer;
   if (out.imageFallbackMinutes !== undefined) out.imageFallbackMinutes = Math.max(0, Math.min(600, Number(out.imageFallbackMinutes) || 0));
   if (out.targetSeconds !== undefined) out.targetSeconds = Number(out.targetSeconds) || null;
   if (out.speechSpeed !== undefined) out.speechSpeed = Number(out.speechSpeed) || 1;

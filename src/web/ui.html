@@ -194,6 +194,7 @@ async function health() {
     state.depends = h.depends || {};
     state.artStyles = h.artStyles || [];
     state.runpod = h.runpod || { configured: false, default: false };
+    state.imageServers = h.imageServers || { pc: "http://127.0.0.1:8000", runpod: null, default: "pc" };
     paintNotify();
     state.library = h.library || { count: 0, dir: "", default: false };
     $("#keyDot").className = "dot " + (h.key ? "ok" : "bad");
@@ -232,14 +233,11 @@ function settingsForm(s = {}) {
       ${field("Format", `<select id="sAspect">${opt("vertical", aspect, "Vertical 1080×1920: Shorts, TikTok, Reels")}${opt("landscape", aspect, "Landscape 1920×1080: YouTube")}${opt("square", aspect, "Square 1080×1080: Instagram feed")}</select>`,
         "Shape of the video. Pick vertical for Shorts and TikTok.")}
     </div>
-    <div class="toggles">
-      ${state.runpod.configured
-        ? toggle("sRunpod", s.imageProvider ? s.imageProvider === "local" : state.runpod.default, "Draw images with Klein 4B on my PC",
-            `Portraits, backgrounds and panels are drawn by your own FLUX.2 Klein 4B server (${esc(state.runpod.url || "http://127.0.0.1:8000")}, set STORYTELLER_IMAGE_URL to change it). Untick to draw on DeepInfra instead. Story, voice, music and the art check stay on DeepInfra.`)
-          + field("If my PC's image server doesn't answer", `<div class="row"><span>after</span><input type="number" id="sFallback" min="0" max="600" style="width:90px" value="${esc(s.imageFallbackMinutes ?? 0)}"><span>min, finish this film's images on DeepInfra</span></div>`,
-            "0 = keep waiting (up to 60 min). With e.g. 10, a film never waits longer than 10 minutes for a GPU: it switches to DeepInfra for that run (costs more per image) and you get a note in the log.")
-        : toggle("sRunpod", false, "Use RunPod image gen",
-            "Set STORYTELLER_IMAGE_URL (your RunPod endpoint) and STORYTELLER_IMAGE_KEY (your RunPod API key) in .env and restart the studio to use this.", `style="opacity:.55;pointer-events:none"`)}
+    ${field("Image generation", imageGenSelect(s),
+      `<span id="imageGenHelp">${imageGenHelp(imageGenValue(s))}</span>`)}
+    <div id="fallbackWrap" ${imageGenValue(s) === "deepinfra" ? 'style="display:none"' : ""}>
+      ${field("If the image server doesn't answer", `<div class="row"><span>after</span><input type="number" id="sFallback" min="0" max="600" style="width:90px" value="${esc(s.imageFallbackMinutes ?? 0)}"><span>min, finish this film's images on DeepInfra</span></div>`,
+        "0 = keep waiting (up to 60 min), never pay DeepInfra for images. With e.g. 10, a film never waits longer than 10 minutes: it switches to DeepInfra for that run (costs per image) and you get a note in the log.")}
     </div>
     ${field(`Style details <i id="styleOpt">optional</i>`, `<input type="text" id="sStyle" placeholder="e.g. black and white with red accents" value="${esc(s.styleHint)}">`,
       `<span id="styleHelp">Fine-tune the chosen style (colours, mood, era). Leave empty and the AI art director decides within the style.</span>`)}
@@ -355,7 +353,8 @@ function readSettings() {
     engine: $("#sEngine").value,
     titleCard: $("#sTitle").checked,
     qa: $("#sQa").checked,
-    imageProvider: $("#sRunpod")?.checked ? "local" : "deepinfra",
+    imageProvider: $("#sImageGen").value === "deepinfra" ? "deepinfra" : "local",
+    imageServer: $("#sImageGen").value === "runpod" ? "runpod" : $("#sImageGen").value === "local" ? "pc" : undefined,
     imageFallbackMinutes: $("#sFallback") ? Number($("#sFallback").value) || 0 : undefined,
     musicMode: $("#sMusic").value,
     musicHint: $("#sMusicHint").value.trim(),
@@ -474,13 +473,43 @@ function clock(ms) {
 }
 setInterval(() => document.querySelectorAll("[data-since]").forEach((el) => (el.textContent = clock(Date.now() - Number(el.dataset.since)))), 1000);
 
+/** "Image generation" dropdown: local (Klein on this PC) | runpod (your Klein endpoint) | deepinfra (paid per image). */
+function imageGenValue(s = {}) {
+  const provider = s.imageProvider || (state.runpod.default ? "local" : "deepinfra");
+  if (provider === "deepinfra") return "deepinfra";
+  return (s.imageServer || state.imageServers?.default || "pc") === "runpod" ? "runpod" : "local";
+}
+function imageGenSelect(s) {
+  const v = imageGenValue(s), srv = state.imageServers || {};
+  const o = (val, label, disabled) => `<option value="${val}" ${v === val ? "selected" : ""} ${disabled ? "disabled" : ""}>${label}</option>`;
+  return `<select id="sImageGen" onchange="imageGenChanged()">
+    ${o("local", `LOCAL: Klein 4B on my PC (${esc(srv.pc || "http://127.0.0.1:8000")})`)}
+    ${o("runpod", srv.runpod ? `RUNPOD: my Klein endpoint (${esc(srv.runpod)})` : "RUNPOD: set STORYTELLER_RUNPOD_URL in .env first", !srv.runpod && v !== "runpod")}
+    ${o("deepinfra", "DEEPINFRA: paid per image")}
+  </select>`;
+}
+function imageGenHelp(v) {
+  if (v === "deepinfra") return "⚠ Every portrait, background and panel (and every redraw) is paid on DeepInfra.";
+  if (v === "runpod") return "Drawn on your RunPod Klein endpoint (STORYTELLER_RUNPOD_URL / STORYTELLER_RUNPOD_KEY). Story, voice, music and the art check stay on DeepInfra.";
+  return "Drawn by Klein 4B on this PC: start ComfyUI and the Klein server first (start-klein.ps1). Story, voice, music and the art check stay on DeepInfra.";
+}
+function imageGenChanged() {
+  const v = $("#sImageGen").value;
+  $("#imageGenHelp").textContent = imageGenHelp(v);
+  $("#fallbackWrap").style.display = v === "deepinfra" ? "none" : "";
+}
+function imageGenBadge(info) {
+  const where = info.imageProvider !== "local" ? "DeepInfra" : info.imageServer === "runpod" ? "RunPod" : "Local PC";
+  return ` <span class="waitbadge" title="Image generation for this film">🖼 ${where}</span>`;
+}
+
 /** Where the film is, in one card: running / stopped with a problem / stopped by you / paused / finished. */
 function statusCard(info, now) {
   const j = info.job, stage = info.stages.find((s) => s.stage === now);
   const count = stage?.count ? ` · ${stage.count.done}/${stage.count.total}` : "";
   if (j.running) {
     return `<div class="statuscard run"><div class="sc-main"><span class="pulse">●</span> <b>${esc(DOING[now] || j.task)}${count}</b>
-      ${j.startedAt ? `<span class="muted">· running <b data-since="${j.startedAt}">${clock(Date.now() - j.startedAt)}</b></span>` : ""}${waitBadge(j.wait)}${j.fellBack ? ` <span class="waitbadge">↪ image server didn't answer: finishing images on DeepInfra</span>` : ""}</div>
+      ${j.startedAt ? `<span class="muted">· running <b data-since="${j.startedAt}">${clock(Date.now() - j.startedAt)}</b></span>` : ""}${waitBadge(j.wait)}${imageGenBadge(info)}${j.fellBack ? ` <span class="waitbadge">↪ image server didn't answer: finishing images on DeepInfra</span>` : ""}</div>
       <button class="btn small" ${j.stopping ? "disabled" : ""} onclick="stopRun()">${j.stopping ? "Stopping…" : "■ Stop"}</button></div>`;
   }
   const saved = savedSummary(info);
@@ -497,7 +526,7 @@ function statusCard(info, now) {
   }
   if (info.stages.every((s) => s.done)) {
     const tl = info.timeline;
-    return `<div class="statuscard ok"><b>🎬 Film ready</b>${tl ? ` <span class="muted">· ${tl.duration.toFixed(1)}s · ${tl.shots.length} shots · images on ${info.imageProvider === "local" ? "your PC" : "DeepInfra"}</span>` : ""}</div>`;
+    return `<div class="statuscard ok"><b>🎬 Film ready</b>${tl ? ` <span class="muted">· ${tl.duration.toFixed(1)}s · ${tl.shots.length} shots · images on ${info.imageProvider !== "local" ? "DeepInfra" : info.imageServer === "runpod" ? "RunPod" : "your PC"}</span>` : ""}</div>`;
   }
   if (info.stages.some((s) => s.done)) {
     const next = info.stages.find((s) => !s.done);
