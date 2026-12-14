@@ -8,7 +8,7 @@ import { directArt } from "./directors/art-director.js";
 import { buildWorld, castCharacters } from "./directors/casting-director.js";
 import { storyboard } from "./directors/storyboard-director.js";
 import { drawPanelWith, type PanelContext } from "./directors/panel-artist.js";
-import { drawSupervisedPanel, PANEL_QA_VERSION, type QAReport } from "./directors/continuity-supervisor.js";
+import { drawSupervisedPanel, requiredPanelVersion, type QAReport } from "./directors/continuity-supervisor.js";
 import { editTimeline, hookLine } from "./directors/film-editor.js";
 import { renderTimeline } from "./engine/render.js";
 import { renderWithRemotion } from "./engine/remotion.js";
@@ -579,7 +579,7 @@ export class Production {
     if (!this.cfg.qa) return true;
     try {
       const report = await this.project.readJson<QAReport>(`shots/.qa/${shot.id}.json`);
-      return report.version === PANEL_QA_VERSION && report.passed === true && report.attempts.some((a) => a.attempt === report.chosen && a.review?.pass && a.review.criteria);
+      return report.version === requiredPanelVersion(shot) && report.passed === true && report.attempts.some((a) => a.attempt === report.chosen && a.review?.pass && a.review.criteria && (requiredPanelVersion(shot) === 2 || a.review.hookCriteria));
     } catch { return false; }
   }
 

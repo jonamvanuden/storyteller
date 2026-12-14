@@ -36,11 +36,11 @@ describe("Studio project controls", () => {
     const legacy = fixture([true, true, true]);
     expect(controls(legacy)).toContain("Recheck & repair panels ▶");
     expect(statusCard(legacy, "render")).toContain("Film ready");
-    const rejected = fixture([true, true, true], { qa: { shot_001: { version: 2, passed: false } } });
+    const rejected = fixture([true, true, true], { qa: { shot_001: { version: 3, passed: false } } });
     expect(controls(rejected)).toContain("Recheck & repair panels ▶");
   });
   it("leaves accepted and QA-disabled films complete, including server defaults", () => {
-    const passed = fixture([true, true, true], { qa: { shot_001: { version: 2, passed: true } } });
+    const passed = fixture([true, true, true], { qa: { shot_001: { version: 3, passed: true } } });
     const disabled = fixture([true, true, true], { qaEnabled: false });
     expect(controls(passed)).toContain("✓ Complete");
     expect(controls(disabled)).toContain("✓ Complete");

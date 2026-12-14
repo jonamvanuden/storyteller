@@ -6,6 +6,7 @@ import path from "node:path";
 import { DEPENDS_ON, Production, STAGES, type Stage } from "../pipeline.js";
 import { explainProblem } from "./problems.js";
 import { Project } from "../project.js";
+import { HOOK_QA_VERSION, PANEL_QA_VERSION } from "../directors/continuity-supervisor.js";
 import { QUALITY_PRESETS, type StorytellerConfig } from "../config.js";
 import type { FetchLike } from "../providers/deepinfra.js";
 import { UI_HTML } from "./ui.js";
@@ -146,6 +147,7 @@ export function createStudio(opts: StudioOptions) {
       timeline: await read("timeline.json"),
       music: await read("music.json"),
       qaEnabled: prod.cfg.qa,
+      qaVersions: { normal: PANEL_QA_VERSION, hook: HOOK_QA_VERSION },
       qa: await readQa(dir),
       qaSummary: existsSync(path.join(dir, "shots", ".qa", "summary.json")) ? JSON.parse(await fs.readFile(path.join(dir, "shots", ".qa", "summary.json"), "utf8")) : null,
       files,
@@ -462,7 +464,8 @@ async function readQa(dir: string) {
         passed: boolean;
         score: number | null;
         chosen: number;
-        attempts: { attempt: number; mode: string; strategy?: string; file: string; fix?: string; error?: string; review: { score: number; pass: boolean; issues: string[]; notes: string; fix: string; criteria?: Record<string, number> } | null }[];
+        ranking?: { winner: number; reason: string; method: string };
+        attempts: { attempt: number; mode: string; strategy?: string; concept?: { approach: string; visual: string; evidence: string }; file: string; fix?: string; error?: string; review: { score: number; pass: boolean; issues: string[]; notes: string; fix: string; criteria?: Record<string, number>; hookCriteria?: Record<string, number>; visibleEvidence?: string } | null }[];
       };
       const chosen = r.attempts[r.chosen - 1]?.review;
       // every try, with its picture (cache-busted by mtime) and the art check's verdict, for the storyboard's ‹ › browser
@@ -475,6 +478,9 @@ async function readQa(dir: string) {
           mode: a.mode,
           strategy: a.strategy,
           criteria: a.review?.criteria,
+          hookCriteria: a.review?.hookCriteria,
+          visibleEvidence: a.review?.visibleEvidence,
+          concept: a.concept,
           score: a.review?.score ?? null,
           pass: a.review?.pass ?? null,
           issues: a.review?.issues ?? [],
@@ -483,7 +489,7 @@ async function readQa(dir: string) {
           error: a.error ?? "",
         };
       });
-      out[r.shotId] = { version: r.version, passed: r.passed, score: r.score, attempts: r.attempts.length, chosen: r.chosen, issues: chosen?.issues ?? [], notes: chosen?.notes ?? "", tries };
+      out[r.shotId] = { version: r.version, ranking: r.ranking, passed: r.passed, score: r.score, attempts: r.attempts.length, chosen: r.chosen, issues: chosen?.issues ?? [], notes: chosen?.notes ?? "", tries };
     } catch {
       /* ignore broken report */
     }

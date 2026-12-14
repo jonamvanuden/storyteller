@@ -82,15 +82,15 @@ export function hookClause(style: Style) {
   const accent = style.accentColor ? `, the ${style.accentColor} accent used ONLY on that focal point` : "";
   return [
     "SCROLL-STOPPING OPENING IMAGE",
-    "it shows at a glance what this story is about: the story's central object or situation, unmistakable",
+    "it shows at a glance what this story is about: the specific extraordinary claim or central conflict, unmistakable visible evidence of the premise, not merely its setting",
     `one bold focal point that reads instantly even at phone-thumbnail size${accent}`,
     "a face or eyes in intense close-up, or a figure frozen at the peak of action, emotion at its maximum (shock, fear, fury, awe)",
-    "something visibly wrong or mysterious that raises an urgent question: a half-hidden face, a shadow that should not be there, an object out of place",
+    "a distinctive visible cause of the mystery that belongs to this exact story, the most arresting instant of the central conflict",
     "extreme contrast with deep blacks against bright highlights and a hard rim light",
     "aggressive camera angle (dutch tilt, worm's-eye or overhead), strong diagonal composition",
     "radiating focus lines and motion lines drawn behind the subject, pulling the eye to the centre",
     "eyes looking straight at the viewer or locked on something off-frame",
-    "the top fifth of the frame dark and calm, empty space for a title",
+    "the top fifth of the frame dark and calm, clear space for the first narration sentence",
   ].join(", ");
 }
 

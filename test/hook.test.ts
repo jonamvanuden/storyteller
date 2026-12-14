@@ -84,11 +84,11 @@ describe("the first shot: premise + question + readable text", () => {
     await Production.create(dir, SCRIPT, cfg, spy);
     const logs: string[] = [];
     await new Production(dir, cfg, spy, (m) => logs.push(m)).run({ to: "panels" });
-    // 4 failed reviews + the 5th passes: more than the 2 redraws other panels get
-    expect(calls.vision.filter((v) => v.shot === "shot_001")).toHaveLength(5);
+    // 4 failed reviews + passing concept and a polish attempt within the configured budget
+    expect(calls.vision.filter((v) => v.shot === "shot_001")).toHaveLength(6);
     expect(2 + HOOK_EXTRA_RETRIES).toBeGreaterThanOrEqual(4);
     expect(systems[0]).toMatch(/THIS IS SHOT 1, THE HOOK/);
     expect(systems[0]).toMatch(/weak_hook/);
-    expect(logs.some((l) => l.includes("✓ shot_001: fixed on attempt 5"))).toBe(true);
+    expect(logs.some((l) => l.includes("✓ shot_001: hook tournament winner"))).toBe(true);
   }, 60_000);
 });

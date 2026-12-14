@@ -1,7 +1,7 @@
 import { z } from "zod";
-import type { DeepInfra } from "../providers/deepinfra.js";
-import { CAMERA_PRESETS, EFFECTS, LOOP_ROLES, SHOT_TYPES, TRANSITIONS, StoryboardSchema, type Shot, type StoryBible, type Storyboard, type Style } from "../types.js";
-import { normalizeText, pool } from "../util.js";
+import { StoppedError, type DeepInfra } from "../providers/deepinfra.js";
+import { CAMERA_PRESETS, EFFECTS, LOOP_ROLES, SHOT_TYPES, TRANSITIONS, ShotSchema, StoryboardSchema, type Shot, type StoryBible, type Storyboard, type Style } from "../types.js";
+import { pool } from "../util.js";
 import { getArtStyle } from "../styles.js";
 import { enforceBudget, shotBudget, type Pacing, type ShotBudget } from "./pacing.js";
 
@@ -9,24 +9,26 @@ export const BASE_SYSTEM = `You are the director of a narrated MEDIUM. You do no
 you decide what the audience should SEE and FEEL at each moment, like a film director storyboarding.
 
 Hard rules:
-- ONE narrator reads the script. Split the script into shots; the "narration" fields, concatenated in order,
-  must reproduce the ENTIRE script VERBATIM (same words, same order, nothing added, nothing dropped).
+- ONE narrator reads the script. Assign the provided immutable SENTENCE IDs to shots using "sentenceIds".
+  Every ID must appear EXACTLY once, in the supplied order, including repeated identical sentences with different IDs.
+  Group adjacent IDs if they belong to the same visual moment. NEVER copy, paraphrase or return narration text.
+  The program inserts the original text. The first shot of the film must include the first ID.
 - Follow the SHOT BUDGET you are given: aim for the target number of shots. A narrated shot may carry one
   or several sentences; group sentences that belong to the same visual moment.
-- You MAY add silent shots (narration "") for reactions, reveals or emotional holds, within the silent-shot budget;
+- You MAY add silent shots (sentenceIds []) for reactions, reveals or emotional holds, within the silent-shot budget;
   give them minDuration 1.2-3.
 
 RETENTION — OPEN/CLOSE LOOPS (this is addictive short-form drama; the viewer must never feel safe to swipe away):
 - Every shot has a "loop" role and a "question" (the few-word question it raises or answers):
   hook = shot 1, THE MOST IMPORTANT SHOT. It is the thumbnail and the first second: the viewer decides here whether to
          stay. In ONE image it must (a) show the story's PREMISE, what this story is about, and (b) pose ONE burning
-         question. Build it around the story's central object or situation, not just a scared face: e.g. a baby monitor
-         glowing red in an empty room, a phone lighting up face-down on a dark table (no readable text: it can't be drawn). A clear focal point that reads at
-         phone-thumbnail size, close framing (closeup / extremeCloseup / insert; never a calm wide shot), plus something
-         visibly wrong or hidden. Keep the TOP of the frame calm and dark: the title goes there. The film opens hard on
-         this panel: no fade, no title screen before it.
-         Shot 1 also gets "hookText": the question as big on-screen text, 2-6 words, e.g. "WHO IS IT TALKING TO?". It
-         must make sense before a single word is heard; never a spoiler, never the title.
+         question. Show the distinctive conflict or extraordinary claim as visible evidence, not merely its setting.
+         Generic rooms, devices, timestamps, shadows or scared faces alone are not evidence. Make the specific
+         premise identifiable without captions: e.g. an AI communicating with a visibly deceased person, not a laptop
+         in an empty office. For realistic stories show the striking contradiction or stakes, not invented supernatural events.
+         Aim for an arresting focal point, expressive emotion, and a composition readable on a phone.
+         Keep the TOP of the frame calm and dark for the actual first narration sentence. No empty title screen.
+         "hookText" is optional question metadata only; it is not shown as a separate overlay.
   open = plant a question without answering it: WITHHOLD visually (face in shadow, from behind, cropped at the
          eyes, object half out of frame, someone in the background, a close-up the viewer cannot place yet).
   closeOpen = THE DEFAULT for the middle of the film: pay off an earlier question (REVEAL: pull out, turn around,
@@ -75,9 +77,56 @@ DYNAMIC STAGING (the #1 failure is a character standing in the middle, facing th
 - loop: ${LOOP_ROLES.join(" | ")}
 
 JSON shape:
-{"shots":[{"id":"shot_001","narration":string,"visual":string,"angle":string,"acting":string,"characters":string[],"location"?:string,
+{"shots":[{"id":"shot_001","sentenceIds":string[],"visual":string,"angle":string,"acting":string,"characters":string[],"location"?:string,
   "shotType":string,"camera":string,"mood":string,"effects":string[],"transition":string,"minDuration":number,
   "loop":string,"question":string,"hookText"?:string}]}   (hookText only on shot 1)`;
+
+/** The model never owns the narration. Long non-opening sentences can be split at a natural clause. */
+export function narrationUnits(script: string): { id: string; text: string }[] {
+  const sentences = script.trim().split(/(?<=[.!?…]["'”’)\]]*)\s+/).filter(Boolean);
+  const parts = sentences.flatMap((sentence, i) => {
+    const text = sentence.replace(/\s+/g, " ").trim();
+    if (i === 0 || text.split(" ").length < 12) return [text];
+    const split = text.match(/^(.+?)\s+(where|while|because|although|but)\s+(.+)$/i);
+    if (!split || split[1]!.split(" ").length < 5 || split[3]!.split(" ").length < 5) return [text];
+    return [split[1]!, split[2]! + " " + split[3]!];
+  });
+  return parts.map((text, i) => ({ id: "S" + String(i + 1).padStart(3, "0"), text }));
+}
+
+const DirectedShotSchema = ShotSchema.omit({ narration: true }).extend({ sentenceIds: z.array(z.string()) });
+export const DirectedBoardSchema = z.object({ shots: z.array(DirectedShotSchema).min(1) });
+type DirectedBoard = z.infer<typeof DirectedBoardSchema>;
+const canonical = (s: string) => s.trim().replace(/\s+/g, " ");
+
+export function numberedNarration(text: string): string {
+  return narrationUnits(text).map((u) => u.id + ": " + JSON.stringify(u.text)).join("\n");
+}
+
+/** Reject missing, extra, duplicate or reordered IDs before any narration can be saved. */
+export function hydrateNarration(board: DirectedBoard, script: string): Storyboard {
+  const units = narrationUnits(script);
+  const actual = board.shots.flatMap((s) => s.sentenceIds);
+  const expected = units.map((u) => u.id);
+  const mismatch = expected.findIndex((id, i) => actual[i] !== id);
+  if (actual.length !== expected.length || mismatch !== -1) {
+    const missing = expected.filter((id) => !actual.includes(id));
+    const extra = actual.filter((id) => !expected.includes(id));
+    throw new Error("Invalid sentence IDs: expected " + expected.length + ", received " + actual.length +
+      "; missing: " + (missing.join(", ") || "none") + "; unknown: " + (extra.join(", ") || "none") +
+      "; first mismatch: " + (mismatch < 0 ? "none" : expected[mismatch] + " vs " + (actual[mismatch] ?? "missing")));
+  }
+  if (units.length && !board.shots[0]!.sentenceIds.length) throw new Error("Invalid sentence IDs: first shot must start with narration");
+  const source = new Map(units.map((u) => [u.id, u.text]));
+  const shots = board.shots.map(({ sentenceIds, ...shot }) => ({ ...shot, narration: sentenceIds.map((id) => source.get(id)!).join(" ") }));
+  assertNarration(shots, script);
+  return { shots };
+}
+
+export function assertNarration(shots: Shot[], script: string): void {
+  if (canonical(shots.map((s) => s.narration).join(" ")) !== canonical(script))
+    throw new Error("Storyboard narration dropped, reordered or changed original text");
+}
 
 export interface StoryboardOptions {
   targetSeconds?: number | null;
@@ -123,23 +172,12 @@ export async function storyboard(
     `EMOTIONAL ARC: ${bible.emotionalArc.join(" → ")}`,
     targetSeconds ? `TARGET LENGTH: about ${targetSeconds} seconds` : "",
     `SHOT BUDGET: about ${budget.target} shots in total (never more than ${budget.max}), at most ${budget.silentMax} silent shots. Narration runs about ${Math.round(budget.narrationSeconds)} seconds.`,
-    `SCRIPT:\n"""\n${script}\n"""`,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  ].filter(Boolean);
 
-  let lastErr: unknown;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const board = await di.chatJSON(SYSTEM, user, StoryboardSchema, { temperature: 0.8, label: "storyboard" });
-    try {
-      const clean = sanitize(board, script, bible, log);
-      return { shots: enforceBudget(clean.shots, budget, log) };
-    } catch (e) {
-      lastErr = e;
-      log(`  retrying storyboard: ${(e as Error).message}`);
-    }
-  }
-  throw lastErr;
+  const directed = await directSection(di, SYSTEM, user, script, budget.target, budget.silentMax, bible, "storyboard", log);
+  const result = enforceBudget(sanitize({ shots: fixSectionLoops(directed, 0, 1) }, script, bible, log).shots, budget, log);
+  assertNarration(result, script);
+  return { shots: result };
 }
 
 /** Enforce ids, known characters/locations, and check the narration covers the script. */
@@ -153,13 +191,7 @@ export function sanitize(board: Storyboard, script: string, bible: StoryBible, l
     characters: s.characters.filter((c) => charIds.has(c)),
     location: s.location && locIds.has(s.location) ? s.location : undefined,
   }));
-  const told = normalizeText(shots.map((s) => s.narration).join(" "));
-  const wanted = normalizeText(script);
-  if (told !== wanted) {
-    const coverage = wordCoverage(wanted, told);
-    log(`  ⚠ storyboard narration differs from script (word coverage ${(coverage * 100).toFixed(0)}%)`);
-    if (coverage < 0.9) throw new Error("storyboard dropped too much of the script; re-run the storyboard stage");
-  }
+  assertNarration(shots, script);
   return { shots };
 }
 
@@ -228,7 +260,7 @@ JSON shape:
 
 const SECTION_RULES = `
 LONG FORM — you are storyboarding ONE SECTION of a longer film, following the director's FILM PLAN.
-- The "narration" fields of YOUR shots must reproduce THIS SECTION's text VERBATIM, not the whole script.
+- Assign only the local sentence IDs supplied for THIS SECTION, not IDs or text from other sections.
 - Continue seamlessly from the previous section (its last lines are given): do not re-establish what was just shown.
 - Plant and pay off exactly the questions the plan gives this section.
 - "hook" only on the very first shot of the film. "cliffhanger" only on the very last shot of the film.
@@ -266,7 +298,7 @@ export function fixSectionLoops(shots: Shot[], index: number, count: number): Sh
     if (loop === "hook" && !(first && i === 0)) loop = "open";
     if (loop === "cliffhanger" && !(last && i === shots.length - 1)) loop = "closeOpen";
     if (first && i === 0) loop = "hook";
-    if (last && i === shots.length - 1) loop = "cliffhanger";
+    else if (last && i === shots.length - 1) loop = "cliffhanger";
     return loop === s.loop ? s : { ...s, loop };
   });
 }
@@ -307,6 +339,7 @@ async function longFormStoryboard(
       log(`  ⚠ plan has ${outline.sections.length} sections, expected ${sections.length}; using word-based shot counts`);
     }
   } catch (e) {
+    if (e instanceof StoppedError) throw e;
     log(`  ⚠ film plan failed (${(e as Error).message}); storyboarding sections without it`);
     outline = null;
   }
@@ -344,22 +377,9 @@ async function longFormStoryboard(
   const all = fixCameraSeams(parts);
 
   const clean = sanitize({ shots: all }, script, bible, log);
-  return { shots: enforceBudget(clean.shots, budget, log) };
-}
-
-function wordCoverage(wanted: string, told: string) {
-  const bag = new Map<string, number>();
-  for (const w of told.split(" ")) bag.set(w, (bag.get(w) ?? 0) + 1);
-  const words = wanted.split(" ");
-  let hit = 0;
-  for (const w of words) {
-    const n = bag.get(w) ?? 0;
-    if (n > 0) {
-      hit++;
-      bag.set(w, n - 1);
-    }
-  }
-  return words.length ? hit / words.length : 1;
+  const result = enforceBudget(clean.shots, budget, log);
+  assertNarration(result, script);
+  return { shots: result };
 }
 
 /** Never the same camera on two shots in a row, also where two separately directed sections meet. */
@@ -430,7 +450,7 @@ async function directSection(
     const user = [
       ...base,
       `SHOT BUDGET FOR THIS SECTION: about ${shotBudget} shots, at most ${silent} silent shots.`,
-      `THIS SECTION'S TEXT (storyboard exactly this):\n"""\n${text}\n"""`,
+      `IMMUTABLE SENTENCE IDS (assign exactly once, in order):\n${numberedNarration(text)}`,
       note,
     ]
       .filter(Boolean)
@@ -439,14 +459,13 @@ async function directSection(
     const beat = setInterval(() => log(`    … ${label}: still directing (${Math.round((Date.now() - t0) / 1000)}s)`), 45_000);
     (beat as { unref?: () => void }).unref?.();
     try {
-      const board = await di.chatJSON(system, user, StoryboardSchema, { temperature: 0.8, label: attempt ? `${label} (retry)` : label });
-      return sanitize(board, text, bible, log).shots;
+      const board = await di.chatJSON(system, user, DirectedBoardSchema, { temperature: attempt ? 0.3 : 0.8, label: attempt ? `${label} (retry)` : label });
+      return sanitize(hydrateNarration(board, text), text, bible, log).shots;
     } catch (e) {
+      if (e instanceof StoppedError) throw e;
       const msg = (e as Error).message;
       log(`  ↻ ${label}: ${msg}`);
-      note = /dropped too much/.test(msg)
-        ? "IMPORTANT: your previous storyboard of this section left out part of its text. EVERY sentence of THIS SECTION'S TEXT must appear in a narration field, in order, word for word. Use fewer, longer shots if needed."
-        : "";
+      note = "Previous response failed validation: " + msg + ". EVERY supplied sentence ID must appear exactly once, in order. Never return narration text.";
     } finally {
       clearInterval(beat);
     }

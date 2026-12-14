@@ -26,13 +26,13 @@ function fakeDirector(opts: { planFails?: boolean } = {}) {
         const n = (user.match(/^SECTION \d+:/gm) ?? []).length;
         return schema.parse({ sections: Array.from({ length: n }, (_, i) => ({ beat: `beat ${i + 1}`, mood: "tense", shots: 10 + i, plant: [`q${i + 1}`], payoff: i ? [`q${i}`] : [] })) });
       }
-      const text = user.split(`THIS SECTION'S TEXT (storyboard exactly this):\n"""\n`)[1]!.split(`\n"""`)[0]!;
-      const sentences = text.split(/(?<=\.)\s+/);
+      const text = user.split("IMMUTABLE SENTENCE IDS (assign exactly once, in order):\n")[1] ?? "";
+      const sentences = [...text.matchAll(/^(S\d+): "/gm)].map((m) => m[1]!);
       const shots = [];
       for (let i = 0; i < sentences.length; i += 2) {
         shots.push({
           id: "x",
-          narration: sentences.slice(i, i + 2).join(" "),
+          sentenceIds: sentences.slice(i, i + 2),
           visual: "panel",
           characters: ["daniel"],
           shotType: "medium",
@@ -146,11 +146,11 @@ describe("long-form storyboard never stalls on a section", () => {
       async chatJSON(_s: string, user: string, schema: any, o: { label?: string }) {
         labels.push(o.label ?? "");
         if (o.label === "storyboard plan") throw new Error("no plan");
-        notes.push(user.includes("EVERY sentence of THIS SECTION'S TEXT must appear"));
-        const text = user.split(`THIS SECTION'S TEXT (storyboard exactly this):\n"""\n`)[1]!.split(`\n"""`)[0]!;
-        const sentences = text.split(/(?<=\.)\s+/);
+        notes.push(user.includes("EVERY supplied sentence ID must appear exactly once"));
+        const text = user.split("IMMUTABLE SENTENCE IDS (assign exactly once, in order):\n")[1] ?? "";
+        const sentences = [...text.matchAll(/^(S\d+): "/gm)].map((m) => m[1]!);
         const keep = sentences.length > dropWhenOver ? sentences.slice(0, Math.floor(sentences.length / 2)) : sentences; // drops half
-        return schema.parse({ shots: keep.map((n) => ({ id: "x", narration: n, visual: "p", characters: [], shotType: "medium", camera: "drift", effects: [], transition: "cut", minDuration: 2, loop: "open" })) });
+        return schema.parse({ shots: keep.map((n) => ({ id: "x", sentenceIds: [n], visual: "p", characters: [], shotType: "medium", camera: "drift", effects: [], transition: "cut", minDuration: 2, loop: "open" })) });
       },
     };
     return { di: di as any, labels, notes };

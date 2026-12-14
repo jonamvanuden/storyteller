@@ -71,6 +71,8 @@ export interface Calls {
   music: number;
   musicBodies: any[];
   vision: { shot: string; images: number; model: string }[];
+  hookPlans: number;
+  hookRanks: number[][];
   /** reference checks, as "portrait:<id>" / "location:<id>" */
   refChecks: string[];
   prompts: { kind: "gen" | "edit"; prompt: string }[];
@@ -79,12 +81,12 @@ export interface Calls {
 }
 
 /** Scripted reviewer: per shot (or "portrait:<id>" / "location:<id>"), a queue of reviews; anything else passes with 9. */
-export type ReviewScript = Record<string, { score: number; issues: string[]; fix?: string; redraw?: string; criteria?: { identity: number; content: number; style: number; anatomy: number; composition: number; storytelling: number } }[]>;
+export type ReviewScript = Record<string, { score: number; issues: string[]; fix?: string; redraw?: string; criteria?: { identity: number; content: number; style: number; anatomy: number; composition: number; storytelling: number }; hookCriteria?: { premise: number; evidence: number; distinctiveness: number; emotionalImpact: number; curiosity: number; thumbnail: number }; visibleEvidence?: string; genericPremise?: boolean; missingPremiseEvidence?: boolean }[]>;
 
 export const SCORE = { prompt: "dark ambient, low strings, sparse piano, 70 bpm, rain texture, instrumental, no vocals, cinematic underscore", mood: "melancholic", bpm: 70 };
 
 export function fakeDeepInfra(opts: { imageDelayMs?: number; imageStatus?: number; rejectEditModel?: string; failEditOnce?: boolean; musicRejectsFullBody?: boolean; reviews?: ReviewScript; visionDown?: boolean } = {}) {
-  const calls: Calls = { chat: [], gen: 0, edit: 0, speech: 0, music: 0, musicBodies: [], vision: [], refChecks: [], prompts: [], editModels: [], genModels: [] };
+  const calls: Calls = { chat: [], gen: 0, edit: 0, speech: 0, music: 0, musicBodies: [], vision: [], hookPlans: 0, hookRanks: [], refChecks: [], prompts: [], editModels: [], genModels: [] };
   const queues: ReviewScript = JSON.parse(JSON.stringify(opts.reviews ?? {}));
   const imgA = png("#222222");
   const imgB = png("#bbbbbb");
@@ -99,6 +101,11 @@ export function fakeDeepInfra(opts: { imageDelayMs?: number; imageStatus?: numbe
       if (Array.isArray(body.messages[1]?.content)) {
         if (opts.visionDown) return json({ detail: "model not found" }, 404);
         const parts = body.messages[1].content as any[];
+        if (String(parts[0]?.text ?? "").startsWith("HOOK COMPARISON")) {
+          const ids = parts.filter((p) => p.type === "text" && /^CANDIDATE \d+$/.test(p.text)).map((p) => Number(p.text.split(" ")[1]));
+          calls.hookRanks.push(ids);
+          return json({ choices: [{ message: { content: JSON.stringify({ winner: ids.at(-1), reason: "Strongest premise evidence of these eligible images." }) } }] });
+        }
         // cast / world references are checked too; tracked apart from the panel checks
         const refCheck = String(parts.find((p) => p.type === "text")?.text ?? "").match(/REFERENCE CHECK (\w+) (\S+?):/);
         if (refCheck) {
@@ -110,9 +117,14 @@ export function fakeDeepInfra(opts: { imageDelayMs?: number; imageStatus?: numbe
         const shot = String(parts.find((p) => p.type === "text")?.text ?? "").match(/SHOT (shot_\d+)/)?.[1] ?? "?";
         calls.vision.push({ shot, images: parts.filter((p) => p.type === "image_url").length, model: body.model });
         const r = queues[shot]?.shift() ?? { score: 9, issues: [] };
-        return json({ choices: [{ message: { content: JSON.stringify({ notes: "", fix: "", redraw: "", criteria: { identity: 9, content: 9, style: 9, anatomy: 9, composition: 9, storytelling: 9 }, ...r }) } }] });
+        return json({ choices: [{ message: { content: JSON.stringify({ notes: "", fix: "", redraw: "", criteria: { identity: 9, content: 9, style: 9, anatomy: 9, composition: 9, storytelling: 9 }, hookCriteria: { premise: 9, evidence: 9, distinctiveness: 9, emotionalImpact: 9, curiosity: 9, thumbnail: 9 }, visibleEvidence: "Visible automated factory machinery replacing human workers.", genericPremise: false, missingPremiseEvidence: false, ...r }) } }] });
       }
       const sys: string = body.messages[0].content;
+      if (sys.includes("opening-image director")) {
+        calls.hookPlans++;
+        const concepts = ["The robotic arm at an abandoned worker station", "A huge automated assembly line replacing workers", "An empty workbench surrounded by active machinery"].map((visual, i) => ({ approach: "concept " + (i + 1), visual: visual + " in dramatic perspective.", evidence: "Machines visibly doing work without people.", characters: [], location: "automated_factory" }));
+        return json({ choices: [{ message: { content: JSON.stringify({ concepts }) } }] });
+      }
       if (sys.includes("hook editor")) {
         calls.chat.push("hook");
         const orig = String(body.messages[1].content).split('"""')[1]?.trim() ?? "";
@@ -136,7 +148,18 @@ export function fakeDeepInfra(opts: { imageDelayMs?: number; imageStatus?: numbe
       const role = sys.includes("music director") ? "music" : sys.includes("story analyst") ? "analyst" : sys.includes("art director") ? "art" : "storyboard";
       calls.chat.push(role);
       const acts = Number(/NUMBER OF ACTS: (\d+)/.exec(String(body.messages[1].content))?.[1] ?? 0);
-      const content = role === "analyst" ? BIBLE : role === "art" ? STYLE : role === "music" ? (acts ? { acts: Array.from({ length: acts }, (_, i) => ({ ...SCORE, mood: `act ${i + 1}` })) } : SCORE) : BOARD;
+      const ids = [...String(body.messages[1].content).matchAll(/^(S\d+): "/gm)].map((m) => m[1]!);
+      // The fixture keeps the same visual beats, but returns only source IDs.
+      let cursor = 0;
+      const directed = { shots: BOARD.shots.map(({ narration, ...s }, i) => {
+        if (!narration) return { ...s, sentenceIds: [] };
+        const remaining = BOARD.shots.filter((x, k) => k >= i && x.narration).length;
+        const count = Math.max(0, Math.ceil((ids.length - cursor) / remaining));
+        const sentenceIds = ids.slice(cursor, cursor + count);
+        cursor += count;
+        return { ...s, sentenceIds };
+      }) };
+      const content = role === "analyst" ? BIBLE : role === "art" ? STYLE : role === "music" ? (acts ? { acts: Array.from({ length: acts }, (_, i) => ({ ...SCORE, mood: `act ${i + 1}` })) } : SCORE) : ids.length ? directed : BOARD;
       // first answer wrapped in a markdown fence to exercise extractJson
       return json({ choices: [{ message: { content: "```json\n" + JSON.stringify(content) + "\n```" } }] });
     }

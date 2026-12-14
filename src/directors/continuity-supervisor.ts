@@ -2,11 +2,13 @@ import { promises as fs } from "node:fs";
 import { z } from "zod";
 import { StoppedError } from "../providers/deepinfra.js";
 import { thumbnailJpeg } from "../engine/ffmpeg.js";
+import { firstSentence } from "../remotion/opener.js";
 import { colorClause, ONE_IMAGE_FIX } from "../prompts.js";
 import { getArtStyle } from "../styles.js";
 import type { PanelMode } from "../prompts.js";
 import type { Shot } from "../types.js";
 import { drawPanelWith, repairPanel, shotCast, styleAnchor, type PanelContext } from "./panel-artist.js";
+import { applyHookConcept, hookIssues, hookMerit, HookAssessmentSchema, HOOK_CONCEPT_COUNT, HOOK_POLISH_COUNT, planHookConcepts, rankHookImages, type HookAssessment, type HookConcept } from "./hook-director.js";
 
 export const ISSUE_CODES = [
   "style_mismatch",
@@ -18,12 +20,16 @@ export const ISSUE_CODES = [
   "wrong_content",
   "anatomy",
   "weak_hook",
+  "generic_premise",
+  "missing_impossible_visual",
 ] as const;
 export type IssueCode = (typeof ISSUE_CODES)[number];
 
 /** Problems that always fail a panel, whatever the score. */
 const HARD: IssueCode[] = [...ISSUE_CODES];
 export const PANEL_QA_VERSION = 2;
+export const HOOK_QA_VERSION = 3;
+export function requiredPanelVersion(shot: Shot) { return isHookShot(shot) ? HOOK_QA_VERSION : PANEL_QA_VERSION; }
 export const CRITERIA_MIN = { identity: 9, content: 9, style: 9, anatomy: 8, composition: 8, storytelling: 8 } as const;
 const rating = z.coerce.number().min(0).max(10);
 const CriteriaSchema = z.object({ identity: rating, content: rating, style: rating, anatomy: rating, composition: rating, storytelling: rating });
@@ -34,13 +40,22 @@ export const HOOK_EXTRA_RETRIES = 3;
 
 /** Extra checks for shot 1, the hook. */
 const HOOK_RULES = `
-THIS IS SHOT 1, THE HOOK: the thumbnail and the first second of the film, the most important image. ALSO check, strictly:
-6. PREMISE: a stranger seeing only this image understands what the story is about (its central object or situation is
-   clear and unmistakable). A generic scared face or a vague scene → "weak_hook".
-7. QUESTION: the image itself poses one clear, burning question (something wrong, hidden or impossible) → else "weak_hook".
-8. THUMBNAIL: one bold focal point that still reads at phone-thumbnail size; not cluttered → else "weak_hook".
-9. The top fifth should be calm and dark enough for a title over it; busy detail there is a minor issue (lower the score).
-The hook must score at least 8 overall and meet every independent criterion.`;
+THIS IS SHOT 1, THE HOOK. Judge the actual image first, including its phone-size version.
+6. PREMISE: Without reading the narration overlay, could a stranger recognize the specific claim/conflict?
+   A laptop, empty room, timestamp, generic shadow or frightened face alone is generic_premise. If the picture
+   could illustrate five unrelated stories, reject it. For AI communicating with dead people, both the AI and a
+   visible deceased presence or unmistakable concrete evidence of the contact must be present.
+7. EVIDENCE: Name the specific evidence visible in the pixels, not in the prompt. missing_impossible_visual
+   means the distinctive extraordinary claim or conflict is not visually supported. For non-supernatural stories,
+   require concrete evidence of the real stakes or contradiction, not invented paranormal events.
+8. IMPACT: Is the focal image emotionally arresting, novel, and curiosity-inducing, rather than pretty but dull?
+9. THUMBNAIL: one strong focal point that reads instantly at phone size, with a quiet top area for the first narration sentence.
+Never infer invisible evidence from the description. Score each hook dimension independently. A technical 10/10
+does not compensate for an uninteresting hook. Add any generic_premise, missing_impossible_visual or weak_hook issues.
+In addition to the normal panel review JSON, return:
+"hookCriteria":{"premise":number,"evidence":number,"distinctiveness":number,"emotionalImpact":number,"curiosity":number,"thumbnail":number},
+"visibleEvidence":string,"genericPremise":boolean,"missingPremiseEvidence":boolean.
+`;
 
 export const ReviewSchema = z.object({
   score: z.coerce.number().min(0).max(10),
@@ -49,19 +64,25 @@ export const ReviewSchema = z.object({
   fix: z.string().default(""),
 });
 export const PanelReviewSchema = ReviewSchema.extend({ issues: z.array(z.string()), criteria: CriteriaSchema, redraw: z.string().default("") });
-export type Review = z.infer<typeof ReviewSchema> & { pass: boolean; hard: IssueCode[]; criteria?: Criteria; redraw?: string };
+export const HookReviewSchema = PanelReviewSchema.merge(HookAssessmentSchema);
+export type Review = z.infer<typeof ReviewSchema> & { pass: boolean; hard: IssueCode[]; criteria?: Criteria; redraw?: string } & Partial<HookAssessment>;
 export function evaluatePanel(raw: z.infer<typeof PanelReviewSchema>, threshold = 8): Review {
   const issues = [...new Set(raw.issues.map((i) => i.trim().toLowerCase().replace(/[\s-]+/g, "_")).filter(Boolean))];
   const hard = issues.filter((i): i is IssueCode => (HARD as string[]).includes(i));
   const dimensionsPass = (Object.keys(CRITERIA_MIN) as (keyof Criteria)[]).every((key) => raw.criteria[key] >= CRITERIA_MIN[key]);
   return { ...raw, issues, hard, pass: raw.score >= Math.max(8, threshold) && issues.length === 0 && dimensionsPass };
 }
-export type RepairStrategy = "initial" | "recheck" | "redraw" | "repair" | "reframe" | "escalate";
+export type RepairStrategy = "initial" | "recheck" | "redraw" | "repair" | "reframe" | "escalate" | "hook-concept" | "hook-polish";
+
+export function evaluateHook(raw: z.infer<typeof HookReviewSchema>, threshold = 8): Review {
+  return evaluatePanel({ ...raw, issues: [...raw.issues, ...hookIssues(raw)] }, threshold);
+}
 
 export interface Attempt {
   attempt: number;
   mode: PanelMode;
   strategy?: RepairStrategy;
+  concept?: HookConcept;
   file: string;
   fix?: string;
   review: Review | null;
@@ -75,6 +96,7 @@ export interface QAReport {
   chosen: number;
   score: number | null;
   attempts: Attempt[];
+  ranking?: { winner: number; reason: string; method: "vision" | "scores" };
 }
 
 const SYSTEM = `You are the continuity supervisor of an illustrated film. You compare a CANDIDATE panel with the film's
@@ -109,7 +131,7 @@ Do not invent new text or remove essential content. Describe what to draw, not w
 
 JSON shape: {"score":number,"criteria":{"identity":number,"content":number,"style":number,"anatomy":number,"composition":number,"storytelling":number},"issues":string[],"notes":string,"fix":string,"redraw":string}`;
 
-export async function reviewPanel(ctx: PanelContext, shot: Shot, file: string): Promise<Review> {
+export async function reviewPanel(ctx: PanelContext, shot: Shot, file: string, concept?: HookConcept): Promise<Review> {
   const { di, project, style, cast, world, cfg } = ctx;
   const { chars, loc } = shotCast(shot, cast, world);
   const refs: { label: string; file: string }[] = chars.slice(0, 3).map((c) => ({ label: `REFERENCE — character "${c.name}" (approved design and art style):`, file: c.master }));
@@ -120,7 +142,7 @@ export async function reviewPanel(ctx: PanelContext, shot: Shot, file: string): 
   const hook = isHookShot(shot);
   const parts: Parameters<typeof di.visionJSON>[1] = [
     `SHOT ${shot.id} (${shot.shotType}). Description: ${shot.visual}. Narration (context, not text to draw): ${shot.narration}. Intended action: ${shot.acting || "-"}.`,
-    ...(hook ? [`The question this opening image must raise: ${shot.question || "-"}. Opening narration is added later, NOT in the image.`] : []),
+    ...(hook ? [`The first narration sentence (actual premise): ${firstSentence(shot.narration)}. The question this opening image must raise: ${shot.question || "-"}. Opening narration is added later, NOT in the image.`, ...(concept ? [`Concept promises visible evidence: ${concept.evidence}. Verify it is actually visible; do not assume it.`] : [])] : []),
     `Film style: ${style.name}; ${colorClause(style)}; ${style.lineWork}; ${style.shading}. REQUIRED ART STYLE: ${getArtStyle(style.artStyle).qaRule}`,
     `Characters that should appear: ${chars.map((c) => c.prompt).join(" | ") || "none named"}`,
   ];
@@ -128,7 +150,11 @@ export async function reviewPanel(ctx: PanelContext, shot: Shot, file: string): 
   parts.push({ label: "CANDIDATE panel to judge:", image: await thumbnailJpeg(file, 1024) });
   if (hook) parts.push({ label: "The SAME candidate at phone-thumbnail size (does it still read?):", image: await thumbnailJpeg(file, 180) });
 
-  const raw = await di.visionJSON(hook ? SYSTEM + HOOK_RULES : SYSTEM, parts, PanelReviewSchema, { model: cfg.qaModel, label: `art check ${shot.id}` });
+  if (hook) {
+    const raw = await di.visionJSON(SYSTEM + HOOK_RULES, parts, HookReviewSchema, { model: cfg.qaModel, label: `art check ${shot.id}` });
+    return evaluateHook(raw, cfg.qaThreshold);
+  }
+  const raw = await di.visionJSON(SYSTEM, parts, PanelReviewSchema, { model: cfg.qaModel, label: `art check ${shot.id}` });
   return evaluatePanel(raw, cfg.qaThreshold);
 }
 
@@ -181,6 +207,7 @@ export function planRepair(attempts: Attempt[], hasChars: boolean, lastAttempt: 
 
 /** Only verified candidates become final panels; existing panels may be rechecked without regenerating them. */
 export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot, opts: { recheck?: boolean } = {}): Promise<QAReport> {
+  if (isHookShot(shot)) return drawHookTournament(ctx, shot, opts);
   const { project, cfg, log } = ctx;
   const { chars } = shotCast(shot, ctx.cast, ctx.world);
   const attempts: Attempt[] = [];
@@ -250,3 +277,110 @@ export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot, opts: {
   return report;
 }
 const score = (a: Attempt) => a.review ? a.review.score - a.review.issues.length * 2 : -1;
+
+
+/** Compete across ideas first, then polish the strongest validated one. Never trade evidence for easy geometry. */
+export async function drawHookTournament(ctx: PanelContext, original: Shot, opts: { recheck?: boolean } = {}): Promise<QAReport> {
+  const { project, cfg, log } = ctx;
+  const final = "shots/" + original.id + ".png";
+  const reportPath = "shots/.qa/" + original.id + ".json";
+  const attempts: Attempt[] = [];
+  const rechecking = Boolean(opts.recheck && project.has(final));
+  const limit = () => Math.max(HOOK_CONCEPT_COUNT + HOOK_POLISH_COUNT, 1 + HOOK_EXTRA_RETRIES + Math.max(0, Math.min(30, Math.floor(Number.isFinite(cfg.qaRetries) ? cfg.qaRetries : 0)))) + Number(rechecking);
+  let budget = limit();
+  let concepts: HookConcept[] = [];
+  let conceptDraws = 0;
+  let polishDraws = 0;
+  let champion: Attempt | undefined;
+  let ranking: QAReport["ranking"];
+  const eligible = () => attempts.filter((a) => a.review?.pass);
+  const rank = async () => {
+    const passing = eligible();
+    if (!passing.length) return undefined;
+    ranking = await rankHookImages(ctx, original, passing.map((a) => ({ attempt: a.attempt, file: a.file, score: a.review!.score, hookCriteria: a.review!.hookCriteria })));
+    return passing.find((a) => a.attempt === ranking!.winner);
+  };
+  log("  🎯 hook tournament: " + HOOK_CONCEPT_COUNT + " distinct concepts, " + HOOK_POLISH_COUNT + " polish variants, up to " + budget + " attempts");
+  for (let n = 0; n < budget; n++) {
+    budget = Math.min(budget, limit());
+    if (n >= budget) break;
+    const existing = n === 0 && rechecking;
+    const canEscalate = Boolean(cfg.editFallbackModel && (cfg.imageProvider === "local" || cfg.editFallbackModel !== cfg.editModel));
+    let concept: HookConcept;
+    let strategy: RepairStrategy;
+    let source: Attempt | undefined;
+    let fix: string;
+    if (existing) {
+      concept = { approach: "existing image", visual: original.visual, evidence: "Specific visible evidence of the opening claim.", characters: original.characters, location: original.location };
+      strategy = "recheck";
+      fix = "";
+    } else {
+      // Always explore all initial concepts, even if the first receives a perfect score.
+      if (conceptDraws >= HOOK_CONCEPT_COUNT && eligible().length && !champion) champion = await rank();
+      if (champion) {
+        if (polishDraws >= HOOK_POLISH_COUNT) break;
+        concept = champion.concept!;
+        source = champion;
+        strategy = "hook-polish";
+        fix = polishDraws++ === 0
+          ? "Make the exact premise evidence more prominent; intensify contrast and emotional expression. Preserve the evidence, identities and story event."
+          : "Make the focal evidence instantly legible at thumbnail size; remove only distracting background detail and strengthen the visual impact. Preserve the evidence, identities and story event.";
+      } else {
+        if (!concepts.length) {
+          const feedback = attempts.filter((a) => a.concept).map((a) => a.concept!.approach + ": " + a.concept!.visual + " — " + (a.review?.issues.join(", ") || a.error || a.review?.notes || "not selected"));
+          concepts = await planHookConcepts(ctx, original, feedback.slice(-6));
+        }
+        concept = concepts.shift()!;
+        conceptDraws++;
+        strategy = n === budget - 1 && canEscalate ? "escalate" : "hook-concept";
+        fix = "Make this specific premise evidence the dominant visual focus: " + concept.evidence + ". Arresting composition and emotional punch. Preserve all essential evidence even if the staging is simpler.";
+      }
+    }
+    const shot = applyHookConcept(original, concept);
+    const out = "shots/.qa/" + original.id + "-a" + (n + 1) + ".png";
+    const a: Attempt = { attempt: n + 1, mode: shot.characters.length ? "sheet" : "text", strategy, concept, file: out, fix, review: null };
+    await project.remove(out);
+    try {
+      if (existing) await project.write(out, await fs.readFile(project.p(final)));
+      else if (source && (cfg.editModel || (canEscalate && n === budget - 1))) {
+        a.mode = (await repairPanel(ctx, shot, source.file, { out, fix, escalate: canEscalate && n === budget - 1 })).mode;
+      } else {
+        a.mode = (await drawPanelWith(ctx, shot, { out, fix, reframe: true, escalate: strategy === "escalate" })).mode;
+      }
+    } catch (e) {
+      if (e instanceof StoppedError) throw e;
+      a.error = "Generation: " + (e as Error).message.slice(0, 180);
+      attempts.push(a);
+      log("  ⚠ hook " + a.attempt + ": " + a.error);
+      continue;
+    }
+    for (let check = 0; check < 2; check++) {
+      try {
+        a.review = await reviewPanel(ctx, shot, project.p(out), concept);
+        a.error = undefined;
+        break;
+      } catch (e) {
+        if (e instanceof StoppedError) throw e;
+        a.error = (e as Error).message.slice(0, 200);
+        log("  ⚠ hook QA unavailable; " + (check === 0 ? "retrying review" : "candidate unverified"));
+      }
+    }
+    attempts.push(a);
+    log("  🎯 hook " + a.attempt + " [" + concept.approach + "/" + strategy + "]: " +
+      (a.review ? (a.review.pass ? "eligible" : "rejected (" + (a.review.issues.join(", ") || "low criteria") + ")") + " · hook merit " + hookMerit(a.review.hookCriteria) : "unverified"));
+    if (!a.review) break; // an unavailable judge cannot be fixed by more drawings
+  }
+  const winner = await rank();
+  const best = winner ?? attempts.reduce((a, b) => score(b) > score(a) ? b : a, attempts[0]!);
+  const report: QAReport = { version: HOOK_QA_VERSION, shotId: original.id, passed: Boolean(winner),
+    chosen: best.attempt, score: best.review?.score ?? null, attempts, ranking };
+  if (winner) {
+    await fs.copyFile(project.p(winner.file), project.p(final));
+    log("  ✓ " + original.id + ": hook tournament winner " + winner.attempt + "/" + attempts.length + " — " + ranking!.reason);
+  } else {
+    await project.remove(final);
+    log("  ⚠ " + original.id + ": no hook passed the strict premise/impact gate");
+  }
+  await project.writeJson(reportPath, report);
+  return report;
+}
