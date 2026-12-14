@@ -113,6 +113,8 @@ export interface QAReport {
   score: number | null;
   attempts: Attempt[];
   ranking?: { winner: number; reason: string; method: "vision" | "scores" };
+  /** Not passed, but the per-image attempt cap was reached and the best attempt was put in the film. */
+  bestOf?: boolean;
 }
 
 const SYSTEM = `You are the continuity supervisor of an illustrated film. You compare a CANDIDATE panel with the film's
@@ -226,6 +228,8 @@ export interface RepairRoundOptions {
   recheck?: boolean;
   /** Earlier rejected attempts, kept for diagnosis, strategy selection and Studio history. */
   previousAttempts?: Attempt[];
+  /** At most this many new drawings in this round (the per-image cap minus what earlier rounds used). */
+  maxNew?: number;
 }
 
 /** One bounded round; production invokes further rounds automatically until a panel passes. */
@@ -239,9 +243,10 @@ export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot, opts: R
   const reportPath = "shots/.qa/" + shot.id + ".json";
   const retryLimit = () => Math.max(0, Math.min(30, Math.floor(Number.isFinite(cfg.qaRetries) ? cfg.qaRetries : 0))) + (isHookShot(shot) ? HOOK_EXTRA_RETRIES : 0);
   const rechecking = Boolean(offset === 0 && opts.recheck && project.has(final));
-  let budget = 1 + retryLimit() + Number(rechecking);
+  const cap = opts.maxNew ?? Infinity;
+  let budget = Math.min(cap, 1 + retryLimit() + Number(rechecking));
   for (let n = 0; n < budget; n++) {
-    budget = Math.min(budget, 1 + retryLimit() + Number(rechecking));
+    budget = Math.min(budget, cap, 1 + retryLimit() + Number(rechecking));
     if (n >= budget) break;
     const number = offset + n + 1;
     const out = "shots/.qa/" + shot.id + "-a" + number + ".png";
@@ -329,7 +334,8 @@ export async function drawHookTournament(ctx: PanelContext, original: Shot, opts
   const offset = attempts.length;
   const rechecking = Boolean(offset === 0 && opts.recheck && project.has(final));
   const limit = () => Math.max(HOOK_CONCEPT_COUNT + HOOK_POLISH_COUNT, 1 + HOOK_EXTRA_RETRIES + Math.max(0, Math.min(30, Math.floor(Number.isFinite(cfg.qaRetries) ? cfg.qaRetries : 0)))) + Number(rechecking);
-  let budget = limit();
+  const cap = opts.maxNew ?? Infinity;
+  let budget = Math.min(cap, limit());
   let concepts: HookConcept[] = [];
   let conceptDraws = 0;
   let polishDraws = 0;
@@ -344,7 +350,7 @@ export async function drawHookTournament(ctx: PanelContext, original: Shot, opts
   };
   log("  🎯 hook tournament: " + HOOK_CONCEPT_COUNT + " distinct concepts, " + HOOK_POLISH_COUNT + " polish variants, up to " + budget + " attempts");
   for (let n = 0; n < budget; n++) {
-    budget = Math.min(budget, limit());
+    budget = Math.min(budget, cap, limit());
     if (n >= budget) break;
     const existing = n === 0 && rechecking;
     const canEscalate = Boolean(cfg.editFallbackModel && (cfg.imageProvider === "local" || cfg.editFallbackModel !== cfg.editModel));
@@ -451,11 +457,13 @@ export async function drawPanelUntilAccepted(
           prior.attempts.every((a, i) => a.attempt === i + 1)) history = prior.attempts;
     } catch { /* old or incomplete report: start with a fresh round */ }
   }
+  const max = maxPanelAttempts(ctx.cfg);
   for (let round = 1; ; round++) {
     if (opts.shouldStop?.()) throw new StoppedError();
     const previousCount = history.length;
+    if (previousCount >= max) return keepBestAttempt(ctx, shot, history, max);
     const report = await drawSupervisedPanel(ctx, shot, {
-      recheck: round === 1 && opts.recheck, previousAttempts: history,
+      recheck: round === 1 && opts.recheck, previousAttempts: history, maxNew: max - previousCount,
     });
     if (opts.shouldStop?.()) throw new StoppedError();
     if (report.passed) return report;
@@ -467,7 +475,41 @@ export async function drawPanelUntilAccepted(
       return report;
     }
     history = report.attempts;
+    if (history.length >= max) return keepBestAttempt(ctx, shot, history, max);
     log("  ↻ " + shot.id + ": still below standard after " + history.length +
       " attempt(s) — automatically continuing repair round " + (round + 1));
   }
+}
+
+/** Drawings per image before the best one is used anyway (STORYTELLER_MAX_ATTEMPTS, default 20). */
+export function maxPanelAttempts(cfg: { maxPanelAttempts?: number }) {
+  const n = Math.floor(Number(cfg.maxPanelAttempts));
+  return Number.isFinite(n) && n >= 1 ? n : 20;
+}
+
+/**
+ * Endless redraws cost money and never finish the film: after the cap, the best-scoring reviewed attempt goes in.
+ * Best = highest score minus 2 per issue (as within a round); for the hook, hook merit breaks ties.
+ */
+export async function keepBestAttempt(ctx: PanelContext, shot: Shot, attempts: Attempt[], max: number): Promise<QAReport> {
+  const { project, log } = ctx;
+  const reviewed = attempts.filter((a) => a.review && project.has(a.file));
+  const hook = isHookShot(shot);
+  const rank = (a: Attempt) => score(a) * 1000 + (hook ? hookMerit(a.review?.hookCriteria) : 0);
+  const best = reviewed.reduce<Attempt | undefined>((b, a) => (!b || rank(a) > rank(b) ? a : b), undefined);
+  const report: QAReport = {
+    version: requiredPanelVersion(shot), shotId: shot.id, passed: false, bestOf: Boolean(best),
+    chosen: best?.attempt ?? 0, score: best?.review?.score ?? null, attempts,
+  };
+  const final = "shots/" + shot.id + ".png";
+  if (best) {
+    await fs.copyFile(project.p(best.file), project.p(final));
+    log("  ⚑ " + shot.id + ": " + attempts.length + "/" + max + " attempts used; keeping the best one, attempt " + best.attempt +
+      " (score " + best.review!.score + (best.review!.issues.length ? ", " + best.review!.issues.join(", ") : "") + ")");
+  } else {
+    await project.remove(final);
+    log("  ⚠ " + shot.id + ": " + attempts.length + " attempts and none could be reviewed; no panel accepted");
+  }
+  await project.writeJson("shots/.qa/" + shot.id + ".json", report);
+  return report;
 }

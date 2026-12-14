@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Production } from "../src/pipeline.js";
-import { evaluatePanel, nextMode, planRepair, PANEL_QA_VERSION, type QAReport, type Attempt } from "../src/directors/continuity-supervisor.js";
+import { evaluatePanel, maxPanelAttempts, nextMode, planRepair, PANEL_QA_VERSION, type QAReport, type Attempt } from "../src/directors/continuity-supervisor.js";
 import { SCRIPT, fakeDeepInfra } from "./fake-deepinfra.js";
 
 const cfg = { apiKey: "test", width: 360, height: 640, fps: 12, concurrency: 1, engine: "ffmpeg" as const, musicMode: "none" as const, qaRetries: 4, pacing: "fast" as const };
@@ -79,6 +79,28 @@ describe("strict panel QA", () => {
     const before = calls.vision.length;
     await prod.run({ to: "panels" });
     expect(calls.vision.length).toBe(before);
+  }, 120_000);
+
+  it("never redraws forever: after the attempt cap the best-scoring attempt goes into the film", async () => {
+    expect(maxPanelAttempts({})).toBe(20); // default
+    expect(maxPanelAttempts({ maxPanelAttempts: 5 })).toBe(5);
+    const dir = mkdtempSync(path.join(os.tmpdir(), "st-strict-cap-"));
+    const bad = (score: number) => ({ score, issues: ["anatomy"] });
+    // never passes; attempt 2 is the best (8 - 2 for its issue)
+    const { fetchImpl, calls } = fakeDeepInfra({ reviews: { shot_002: [bad(6), bad(8), bad(5), bad(7), bad(6), bad(9), bad(9), bad(9)] } });
+    const capped = { ...cfg, qaRetries: 2, maxPanelAttempts: 5 };
+    await Production.create(dir, SCRIPT, capped, fetchImpl);
+    const logs: string[] = [];
+    await new Production(dir, capped, fetchImpl, (l) => logs.push(l)).run({ to: "panels" });
+    const r = report(dir, "shot_002");
+    expect(r.passed).toBe(false);
+    expect(r.bestOf).toBe(true);
+    expect(r.attempts).toHaveLength(5); // round 1: 3, round 2 capped at 2
+    expect(calls.vision.filter((v) => v.shot === "shot_002")).toHaveLength(5);
+    expect(r.chosen).toBe(2);
+    expect(readFileSync(panel(dir, "shot_002")).equals(readFileSync(path.join(dir, r.attempts[1]!.file)))).toBe(true);
+    expect(logs.some((l) => l.includes("⚑ shot_002: 5/5 attempts used; keeping the best one, attempt 2 (score 8, anatomy)"))).toBe(true);
+    expect(existsSync(path.join(dir, "shots/.done"))).toBe(true); // the film goes on
   }, 120_000);
 
   it("stops between repair rounds and resumes without discarding previous rejected attempts", async () => {

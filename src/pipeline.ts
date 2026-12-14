@@ -597,7 +597,7 @@ export class Production {
     if (this.cfg.qa) {
       const report = await drawPanelUntilAccepted(ctx, shot, { recheck, shouldStop: () => this.stopRequested });
       this.countQA(report);
-      return report.passed;
+      return report.passed || Boolean(report.bestOf);
     }
     await drawPanelWith(ctx, shot);
     return true;

@@ -66,6 +66,8 @@ export interface StorytellerConfig {
   keepWarmMaxSeconds?: number;
   /** Extra drawing attempts per panel when the check fails. */
   qaRetries: number;
+  /** Drawings per image (hook tournament included) before the best-scoring one is used anyway. Default 20. */
+  maxPanelAttempts?: number;
   /** Redraws to fall back to if a RunPod run switches to DeepInfra mid-film (each DeepInfra image costs money). */
   qaRetriesCloud?: number;
   /** Minimum score (0-10) to accept a panel. */
@@ -278,6 +280,7 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     visionTimeoutMs: Number(e("STORYTELLER_VISION_TIMEOUT_S") ?? 90) * 1000,
     keepWarmMaxSeconds: Number(e("STORYTELLER_KEEP_WARM_MAX_S") ?? 120),
     // RunPod images cost a fraction of a cent, so the art check may redraw a panel up to 7 times there
+    maxPanelAttempts: Number(e("STORYTELLER_MAX_ATTEMPTS") ?? 20),
     qaRetries: Number(e("STORYTELLER_QA_RETRIES") ?? (local ? Math.max(preset.qaRetries, RUNPOD_QA_RETRIES) : preset.qaRetries)),
     qaRetriesCloud: Number(e("STORYTELLER_QA_RETRIES") ?? preset.qaRetries),
     qaThreshold: 7,
