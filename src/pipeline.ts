@@ -718,7 +718,11 @@ export class Production {
   }
 
   bible = () => this.project.readJson<StoryBible>("story-bible.json");
-  style = () => this.project.readJson<Style>("style.json");
+  style = async () => {
+    const saved = await this.project.readJson<Style>("style.json");
+    // Legacy projects without an artStyle ID use their project setting, not unconditional manga.
+    return { ...saved, artStyle: getArtStyle(saved.artStyle ?? this.cfg.artStyle).id };
+  };
   cast = () => this.project.readJson<Cast>("cast.json");
   world = () => this.project.readJson<World>("world.json");
 

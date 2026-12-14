@@ -3,8 +3,7 @@ import { z } from "zod";
 import { StoppedError } from "../providers/deepinfra.js";
 import { thumbnailJpeg } from "../engine/ffmpeg.js";
 import { firstSentence } from "../remotion/opener.js";
-import { colorClause, ONE_IMAGE_FIX } from "../prompts.js";
-import { getArtStyle } from "../styles.js";
+import { filmStyleContract, ONE_IMAGE_FIX } from "../prompts.js";
 import type { PanelMode } from "../prompts.js";
 import type { Shot } from "../types.js";
 import { drawPanelWith, repairPanel, shotCast, styleAnchor, type PanelContext } from "./panel-artist.js";
@@ -117,18 +116,19 @@ export interface QAReport {
 }
 
 const SYSTEM = `You are the continuity supervisor of an illustrated film. You compare a CANDIDATE panel with the film's
-REFERENCE images (approved art style and character designs) and decide if it can go into the film.
+REFERENCE images (character designs, locations and compatible visual style) and decide if it can go into the film.
 
 Check, strictly:
-1. ART STYLE: same line work, inking, screentones/shading and colour treatment as the references. A different
-   rendering style (painterly, photographic, 3D, different colouring, much more detailed or realistic faces) is "style_mismatch"
-   ("photorealistic" if it looks like a photo or 3D render).
+1. ART STYLE: match the supplied FILM VISUAL SPECIFICATION, including its rendering technique and colour treatment.
+   A genuine departure is "style_mismatch"; use "photorealistic" only if photographic or 3D rendering contradicts that specification.
+   Never enforce ink, screentones, realism or any particular rendering technique unless this film calls for it.
+   References that conflict with the film specification are not style authorities.
 2. LAYOUT: it must be ONE single full-bleed image. A comic page with several panels, inset panels, borders,
    gutters or a split screen is "multi_panel".
 3. CHARACTERS: each named character must match their reference (face, hair, outfit, age) → else "wrong_character";
    the same character drawn twice → "duplicate_character".
 4. Speech bubbles, captions, watermarks or signatures → "text_artifacts" (in-world signs are fine).
-5. It should show what the shot description asks → else "wrong_content". Broken hands/limbs → "anatomy".
+5. It should show what the shot description asks → else "wrong_content". Unintentionally malformed hands/limbs for this style → "anatomy".
 
 Judge all dimensions independently. A beautiful but wrong scene fails. Any real listed defect is a rejection,
 including malformed hands, wrong content and unwanted text. Do not list harmless stylistic preferences.
@@ -151,16 +151,16 @@ JSON shape: {"score":number,"criteria":{"identity":number,"content":number,"styl
 export async function reviewPanel(ctx: PanelContext, shot: Shot, file: string, concept?: HookConcept): Promise<Review> {
   const { di, project, style, cast, world, cfg } = ctx;
   const { chars, loc } = shotCast(shot, cast, world);
-  const refs: { label: string; file: string }[] = chars.slice(0, 3).map((c) => ({ label: `REFERENCE — character "${c.name}" (approved design and art style):`, file: c.master }));
+  const refs: { label: string; file: string }[] = chars.slice(0, 3).map((c) => ({ label: `REFERENCE — character "${c.name}" (character design; use style only if compatible with film specification):`, file: c.master }));
   const anchor = styleAnchor(cast, world, chars[0]);
-  if (!refs.length && anchor) refs.push({ label: "REFERENCE — approved art style of this film (content is irrelevant, judge only the style):", file: anchor });
+  if (!refs.length && anchor) refs.push({ label: "REFERENCE — film style reference (content irrelevant; film specification takes precedence):", file: anchor });
   if (loc && refs.length < 4) refs.push({ label: `REFERENCE — location "${loc.name}":`, file: loc.reference });
 
   const hook = isHookShot(shot);
   const parts: Parameters<typeof di.visionJSON>[1] = [
     `SHOT ${shot.id} (${shot.shotType}). Description: ${shot.visual}. Narration (context, not text to draw): ${shot.narration}. Intended action: ${shot.acting || "-"}.`,
     ...(hook ? [`The first narration sentence (actual premise): ${firstSentence(shot.narration)}. The question this opening image must raise: ${shot.question || "-"}. Opening narration is added later, NOT in the image.`, ...(concept ? [`Concept promises visible evidence: ${concept.evidence}. Verify it is actually visible; do not assume it.`] : [])] : []),
-    `Film style: ${style.name}; ${colorClause(style)}; ${style.lineWork}; ${style.shading}. REQUIRED ART STYLE: ${getArtStyle(style.artStyle).qaRule}`,
+    filmStyleContract(style),
     `Characters that should appear: ${chars.map((c) => c.prompt).join(" | ") || "none named"}`,
   ];
   for (const r of refs) parts.push({ label: r.label, image: await thumbnailJpeg(project.p(r.file), 512) });

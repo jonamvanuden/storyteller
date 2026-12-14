@@ -1,4 +1,5 @@
 import type { CharacterAsset, LocationAsset, Shot, StoryBible, Style } from "./types.js";
+import { getArtStyle } from "./styles.js";
 
 const SHOT_WORDS: Record<Shot["shotType"], string> = {
   establishing: "wide establishing shot",
@@ -13,9 +14,9 @@ const SHOT_WORDS: Record<Shot["shotType"], string> = {
 };
 
 export function colorClause(style: Style) {
-  if (style.colorMode === "monochrome") return "black and white, monochrome ink";
+  if (style.colorMode === "monochrome") return "black and white, monochrome";
   if (style.colorMode === "monochrome+accent")
-    return `black and white ink with selective ${style.accentColor ?? "red"} accent color only`;
+    return `black and white with selective ${style.accentColor ?? "red"} accent color only`;
   return "full color";
 }
 
@@ -36,6 +37,22 @@ export function withoutPanelWords(text: string) {
 
 export function styleClause(style: Style) {
   return withoutPanelWords([style.promptPrefix, colorClause(style), style.lineWork, style.shading, style.lighting].filter(Boolean).join(", "));
+}
+
+/** The same saved visual specification drives generation and every art review. */
+export function filmStyleContract(style: Style): string {
+  const art = getArtStyle(style.artStyle);
+  return [
+    "SELECTED STYLE FAMILY: " + art.label + ". " + art.qaRule,
+    "FILM VISUAL SPECIFICATION (authoritative for the exact rendering technique): " + styleClause(style),
+    "Colour treatment: " + colorClause(style),
+    style.avoid ? "Film-specific exclusions: " + style.avoid : "",
+    "Judge against this exact film specification within the selected style family, not a preferred default technique. " +
+      "The preset examples are not extra mandatory techniques. Explicit film-specific line work, shading, lighting and palette take priority over preset defaults. " +
+      "Do not reject intentional stylization or require realistic anatomy when the style uses deliberately simplified or exaggerated forms; reject unintended malformed forms. " +
+      "Only use reference images for compatible style and character/location continuity. If a reference contradicts the film specification, the film specification wins. " +
+      "Use style_mismatch or photorealistic only for an actual conflict with the selected medium or film specification, never for a technique explicitly requested here.",
+  ].filter(Boolean).join("\n");
 }
 
 /** The style's "avoid" list without panel words (naming them would draw them). */
@@ -79,16 +96,16 @@ export const ONE_IMAGE_FIX = "Exactly ONE single full-frame picture of one conti
  * Every attention trick goes into it, in the film's own art style.
  */
 export function hookClause(style: Style) {
-  const accent = style.accentColor ? `, the ${style.accentColor} accent used ONLY on that focal point` : "";
+  const accent = style.colorMode === "monochrome+accent" && style.accentColor ? `, the ${style.accentColor} accent used ONLY on that focal point` : "";
   return [
     "SCROLL-STOPPING OPENING IMAGE",
     "it shows at a glance what this story is about: the specific extraordinary claim or central conflict, unmistakable visible evidence of the premise, not merely its setting",
     `one bold focal point that reads instantly even at phone-thumbnail size${accent}`,
-    "a face or eyes in intense close-up, or a figure frozen at the peak of action, emotion at its maximum (shock, fear, fury, awe)",
+    "a face or figure at the most expressive moment appropriate to the story (wonder, delight, shock, fear, awe)",
     "a distinctive visible cause of the mystery that belongs to this exact story, the most arresting instant of the central conflict",
-    "extreme contrast with deep blacks against bright highlights and a hard rim light",
-    "aggressive camera angle (dutch tilt, worm's-eye or overhead), strong diagonal composition",
-    "radiating focus lines and motion lines drawn behind the subject, pulling the eye to the centre",
+    "strong focal separation using contrast, lighting, colour or shapes appropriate to the specified film style",
+    "bold camera composition suited to the scene and film style",
+    "guide the eye toward the main subject using the visual language of the specified medium",
     "eyes looking straight at the viewer or locked on something off-frame",
     "the top fifth of the frame dark and calm, clear space for the first narration sentence",
   ].join(", ");
@@ -127,7 +144,7 @@ export function panelPrompt(
     shot.acting ? `acting: ${withoutPanelWords(shot.acting)}` : "",
     chars.length && !refs.reframe && !(shot.loop === "hook" || shot.id === "shot_001") ? DYNAMIC_POSE : "",
     shot.mood ? `mood: ${shot.mood}` : "",
-    shot.effects.includes("flashback") ? "soft hazy flashback, lighter screentones, faded edges" : "",
+    shot.effects.includes("flashback") ? "a memory scene, subtly distinct lighting or palette within the film’s chosen style" : "",
     chars.length ? `featuring ${chars.map((c) => c.prompt).join("; ")}` : "no people unless described",
     loc ? `setting: ${loc.prompt}` : "",
     SINGLE_PANEL,
@@ -138,17 +155,17 @@ export function panelPrompt(
   const avoid = avoidClause(style).trim();
   if (m === "text") return `${body}. ${avoid}`;
   if (m === "style-ref")
-    return `Use the reference image ONLY for its art style (line work, inking, screentones, colour treatment). Do not copy its content or composition. Draw this new scene in exactly that style: ${body}. ${avoid}`;
+    return `Use the reference image ONLY for compatible visual style (rendering technique, shapes and colour treatment). The film style below takes priority if the reference differs. Do not copy its content or composition. Draw this new scene in the specified film style: ${body}. ${avoid}`;
   if (m === "sheet" && refs.separate) {
     const names = chars.map((c, i) => `image ${i + 1} is ${c.name}`);
     const locLine = refs.withLocation && loc ? `image ${chars.length + 1} is the ${loc.name} (use it for the setting and the light, not as a layout)` : "";
-    const intro = `Reference images: ${[...names, locLine].filter(Boolean).join("; ")}. Keep ${chars.length > 1 ? "each character's" : `${chars[0]?.name ?? "the character"}'s`} face, hair and outfit and the art style exactly as in ${chars.length > 1 ? "their image" : "image 1"}${chars.length > 1 ? ", and draw each character only once" : ""}. ${REF_IDENTITY_ONLY}`;
+    const intro = `Reference images: ${[...names, locLine].filter(Boolean).join("; ")}. Keep ${chars.length > 1 ? "each character's" : `${chars[0]?.name ?? "the character"}'s`} face, hair and outfit as in ${chars.length > 1 ? "their image" : "image 1"}; follow the film style below${chars.length > 1 ? ", and draw each character only once" : ""}. ${REF_IDENTITY_ONLY}`;
     return `${intro}. Draw a completely NEW single full-frame picture in that art style: ${body}. ${avoid}`;
   }
   const order = m === "single-ref" ? chars.slice(0, 1).map((c) => c.name) : [...chars.map((c) => c.name), ...(loc ? [`the ${loc.name}`] : [])];
   const intro =
     order.length === 1
-      ? `The reference image shows ${order[0]}. Keep their face, hair, outfit and the art style exactly consistent with it`
-      : `The reference image is a model sheet showing, left to right: ${order.join(", ")}. Keep their faces, hair, outfits and the art style exactly consistent with the sheet, and draw each character only once`;
-  return `${intro}, but draw a completely NEW single full-frame picture in the same art style (do not copy the reference layout). ${REF_IDENTITY_ONLY}: ${body}. ${avoid}`;
+      ? `The reference image shows ${order[0]}. Keep their face, hair and outfit consistent with it; follow the film style below`
+      : `The reference image is a model sheet showing, left to right: ${order.join(", ")}. Keep their faces, hair and outfits consistent with the sheet, draw each character only once, and follow the film style below`;
+  return `${intro}, but draw a completely NEW single full-frame picture in the specified film style (do not copy the reference layout). ${REF_IDENTITY_ONLY}: ${body}. ${avoid}`;
 }

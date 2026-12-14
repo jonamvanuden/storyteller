@@ -3,6 +3,7 @@ import { StoppedError } from "../providers/deepinfra.js";
 import { thumbnailJpeg } from "../engine/ffmpeg.js";
 import { firstSentence } from "../remotion/opener.js";
 import type { Shot } from "../types.js";
+import { filmStyleContract } from "../prompts.js";
 import type { PanelContext } from "./panel-artist.js";
 
 export const HOOK_CONCEPT_COUNT = 3;
@@ -64,7 +65,7 @@ export async function planHookConcepts(ctx: PanelContext, shot: Shot, feedback: 
     "Full shot narration: " + shot.narration,
     "STORY CONTEXT: " + script.slice(0, 4000),
     "Original storyboard (can be replaced visually): " + shot.visual,
-    "Art style: " + style.name + "; " + style.lineWork + "; " + style.shading,
+    filmStyleContract(style),
     "Known characters: " + cast.characters.map((c) => c.id + ": " + c.prompt).join(" | "),
     "Known locations: " + world.locations.map((l) => l.id + ": " + l.prompt).join(" | "),
     feedback.length ? "Previously attempted concepts and defects; do not repeat these: " + feedback.join(" | ") : "",

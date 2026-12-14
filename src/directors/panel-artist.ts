@@ -121,7 +121,7 @@ export async function repairPanel(ctx: PanelContext, shot: Shot, source: string,
   const { di, project, cfg, style, cast, world } = ctx;
   const { chars, loc } = shotCast(shot, cast, world);
   const reference = await fs.readFile(project.p(source));
-  const prompt = "Edit this existing panel, not a new composition. Preserve its correct characters, framing, setting, and ink style. Correct only the specified defects. " +
+  const prompt = "Edit this existing panel, not a new composition. Preserve its correct characters, framing, setting and rendering technique where consistent with the film style below. Correct only the specified defects. " +
     opts.fix + " Target scene and style: " + panelPrompt(style, shot, chars, loc, "text");
   const img = opts.escalate && cfg.editFallbackModel
     ? await di.editImageOnFallback(reference, prompt, cfg.imageSize, `${shot.id} repair escalation`)

@@ -4,8 +4,7 @@ import { thumbnailJpeg } from "../engine/ffmpeg.js";
 import type { StorytellerConfig } from "../config.js";
 import type { DeepInfra } from "../providers/deepinfra.js";
 import type { Project } from "../project.js";
-import { colorClause, ONE_IMAGE_FIX } from "../prompts.js";
-import { getArtStyle } from "../styles.js";
+import { filmStyleContract, ONE_IMAGE_FIX } from "../prompts.js";
 import type { Style } from "../types.js";
 import { ISSUE_CODES, ReviewSchema, SAME_PROBLEM_LIMIT, stuckOn, type IssueCode, type Review } from "./continuity-supervisor.js";
 
@@ -25,13 +24,13 @@ flaw is copied into the whole film. Judge it strictly.
 1. LAYOUT: it must be ONE single image filling the frame. A comic page, several panels, inset panels, borders,
    gutters, a grid, a split screen or a character sheet with several views is "multi_panel".
 2. TEXT: speech bubbles, captions, letters, sound effects, watermarks or signatures → "text_artifacts".
-3. ART STYLE: it must be in the REQUIRED ART STYLE. Another rendering style → "style_mismatch"
-   ("photorealistic" if it looks like a photo or 3D render).
+3. ART STYLE: follow the supplied FILM VISUAL SPECIFICATION, not a universal ink/manga default. A genuine departure → "style_mismatch".
+   Use "photorealistic" only when a photographic or 3D rendering contradicts the film specification.
 4. CONTENT:
    - PORTRAIT: exactly ONE person, the described character, upper body on a plain background. More than one person,
      or the same person twice → "duplicate_character"; wrong age, gender, hair or outfit → "wrong_character".
    - LOCATION: the described place, EMPTY. Any person or face in it → "wrong_content"; another place → "wrong_content".
-5. Broken hands or limbs → "anatomy".
+5. Unintentionally malformed hands or limbs for the selected style → "anatomy". Intentional simplified anatomy is valid.
 
 score: 0-10 (10 = perfect reference, 7 = acceptable). issues: codes from: ${ISSUE_CODES.join(", ")}.
 fix: one or two concrete sentences to ADD to the image prompt that would correct the problems, phrased as what to
@@ -66,7 +65,7 @@ export async function reviewReference(
 ): Promise<Review> {
   const parts: Parameters<typeof di.visionJSON>[1] = [
     `REFERENCE CHECK ${ref.kind} ${ref.id}: ${ref.kind === "portrait" ? "character portrait of" : "empty location"} "${ref.name}". ${ref.description}`,
-    `Film style: ${style.name}; ${colorClause(style)}; ${style.lineWork}; ${style.shading}. REQUIRED ART STYLE: ${getArtStyle(style.artStyle).qaRule}`,
+    filmStyleContract(style),
     { label: "CANDIDATE reference image to judge:", image: await thumbnailJpeg(file, 768) },
   ];
   const raw = await di.visionJSON(SYSTEM, parts, ReviewSchema, { model: cfg.qaModel, label: `art check ${ref.kind} ${ref.name}` });
