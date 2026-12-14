@@ -553,8 +553,7 @@ function statusCard(info, now) {
     return `<div class="statuscard ok"><b>🎬 Film ready</b>${tl ? ` <span class="muted">· ${tl.duration.toFixed(1)}s · ${tl.shots.length} shots · images on ${info.imageProvider !== "local" ? "DeepInfra" : info.imageServer === "runpod" ? "RunPod" : "your PC"}</span>` : ""}</div>`;
   }
   if (info.stages.some((s) => s.done)) {
-    const legacyQA = all && info.settings?.qa !== false && Boolean(info.storyboard?.shots?.some((s) => info.qa?.[s.id]?.version !== 2 || !info.qa?.[s.id]?.passed));
-  const next = info.stages.find((s) => !s.done);
+    const next = info.stages.find((s) => !s.done);
     return `<div class="statuscard"><b>⏸ Paused before ${esc(LABEL[next.stage])}</b><div class="sc-hint">Everything up to here is saved. Continue makes the rest.</div>${saved ? `<div class="sc-saved">Saved: ${saved}</div>` : ""}</div>`;
   }
   return `<div class="statuscard"><b>Ready to direct</b> <span class="muted">· nothing made yet</span></div>`;
@@ -567,6 +566,7 @@ function savedSummary(info) {
 /** Continue · Redo from… (with what it keeps and redoes) · Rebuild video only · Delete */
 function controls(info) {
   const running = info.job.running, all = info.stages.every((s) => s.done), any = info.stages.some((s) => s.done);
+  const legacyQA = all && (info.qaEnabled ?? (info.settings?.qa !== false)) && Boolean(info.storyboard?.shots?.some((s) => info.qa?.[s.id]?.version !== 2 || !info.qa?.[s.id]?.passed));
   const next = info.stages.find((s) => !s.done);
   const nextTxt = next ? ` <span class="sub">from ${LABEL[next.stage]}${next.count ? ` (${next.count.done}/${next.count.total})` : ""}</span>` : "";
   const doneStages = info.stages.filter((s) => s.done).map((s) => s.stage);

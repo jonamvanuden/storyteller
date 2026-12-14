@@ -145,6 +145,7 @@ export function createStudio(opts: StudioOptions) {
       storyboard: await read("storyboard.json"),
       timeline: await read("timeline.json"),
       music: await read("music.json"),
+      qaEnabled: prod.cfg.qa,
       qa: await readQa(dir),
       qaSummary: existsSync(path.join(dir, "shots", ".qa", "summary.json")) ? JSON.parse(await fs.readFile(path.join(dir, "shots", ".qa", "summary.json"), "utf8")) : null,
       files,
