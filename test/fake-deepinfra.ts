@@ -113,6 +113,13 @@ export function fakeDeepInfra(opts: { imageDelayMs?: number; imageStatus?: numbe
         return json({ choices: [{ message: { content: JSON.stringify({ notes: "", fix: "", ...r }) } }] });
       }
       const sys: string = body.messages[0].content;
+      if (sys.includes("hook editor")) {
+        calls.chat.push("hook");
+        const orig = String(body.messages[1].content).split('"""')[1]?.trim() ?? "";
+        const rest = orig.replace(/^[\s\S]*?[.!?](?=\s|$)/, "").trim();
+        const hook = "The factory has been empty for years, but the machines still run.";
+        return json({ choices: [{ message: { content: JSON.stringify({ hook, changed: true, script: `${hook} ${rest}` }) } }] });
+      }
       if (sys.includes("script doctor")) {
         calls.chat.push("doctor");
         const orig = String(body.messages[1].content).split('"""')[1]?.trim() ?? "";

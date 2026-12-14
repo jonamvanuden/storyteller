@@ -14,7 +14,7 @@ import { renderTimeline } from "./engine/render.js";
 import { renderWithRemotion } from "./engine/remotion.js";
 import { MusicLibrary, pickTrack } from "./music-library.js";
 import { actRequestSeconds, joinActs, planActs, scoreActs, scoreFilm } from "./directors/music-director.js";
-import { rewriteForRetention } from "./directors/script-doctor.js";
+import { rewriteForRetention, sharpenHook } from "./directors/script-doctor.js";
 import { getArtStyle } from "./styles.js";
 import { mediaDuration } from "./engine/ffmpeg.js";
 import { pool } from "./util.js";
@@ -346,21 +346,46 @@ export class Production {
     return null;
   }
 
+  /**
+   * The script the film is made from: the author's text, optionally rewritten for retention and with a sharpened hook.
+   * The author's text stays in script.original.txt; script.rewrite.json says which rewrites were applied, so changing
+   * either setting redoes them from the original (and turning both off restores it).
+   */
+  private async prepareScript() {
+    const p = this.project;
+    const want = { retention: this.cfg.retentionRewrite, hook: this.cfg.hookRewrite };
+    const did: { retention: boolean; hook: boolean } = p.has("script.rewrite.json")
+      ? await p.readJson("script.rewrite.json")
+      : { retention: p.has("script.original.txt"), hook: false }; // projects from before: script.original.txt meant the retention rewrite
+    if (did.retention === want.retention && did.hook === want.hook) return;
+    const original = p.has("script.original.txt") ? await p.readText("script.original.txt") : await p.readText("script.txt");
+    if (!want.retention && !want.hook) {
+      await p.write("script.txt", original);
+      await p.remove("script.original.txt");
+      await p.remove("script.rewrite.json");
+      this.log("  restored the original script");
+      return;
+    }
+    if (!p.has("script.original.txt")) await p.write("script.original.txt", original);
+    let text = original.trim();
+    if (want.retention) {
+      text = await rewriteForRetention(this.di, text);
+      this.log(`  script rewritten for retention (original kept in script.original.txt)`);
+    }
+    if (want.hook) {
+      const h = await sharpenHook(this.di, text);
+      text = h.script;
+      this.log(h.changed ? `  🪝 hook: "${h.before}" → "${h.after}"` : `  🪝 hook: the first line already hooks, kept: "${h.before}"`);
+    }
+    await p.write("script.txt", text + "\n");
+    await p.writeJson("script.rewrite.json", want);
+  }
+
   private async stage(stage: Stage) {
     const p = this.project;
     switch (stage) {
       case "analyze": {
-        if (this.cfg.retentionRewrite && !p.has("script.original.txt")) {
-          const original = await p.readText("script.txt");
-          await p.write("script.original.txt", original);
-          const rewritten = await rewriteForRetention(this.di, original);
-          await p.write("script.txt", rewritten + "\n");
-          this.log(`  script rewritten for retention (original kept in script.original.txt)`);
-        } else if (!this.cfg.retentionRewrite && p.has("script.original.txt")) {
-          await p.write("script.txt", await p.readText("script.original.txt"));
-          await p.remove("script.original.txt");
-          this.log("  restored the original script");
-        }
+        await this.prepareScript();
         const { bible, uncast } = await analyzeStory(this.di, await p.readText("script.txt"));
         await p.writeJson("story-bible.json", bible);
         this.log(`  📖 "${bible.title}" · ${bible.genre} · ${bible.tone}`);

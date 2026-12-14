@@ -105,6 +105,8 @@ export interface StorytellerConfig {
   maxShots: number | null;
   /** Rewrite the script into hook / open-loop / cliffhanger format before production (original kept). */
   retentionRewrite: boolean;
+  /** Rewrite only the opening so the first sentence states the premise and the impossible detail (default on). */
+  hookRewrite: boolean;
 }
 
 export type Quality = "low" | "medium" | "high";
@@ -297,6 +299,7 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     pacing: (e("STORYTELLER_PACING") as "slow" | "normal" | "fast" | undefined) ?? "normal",
     maxShots: e("STORYTELLER_MAX_SHOTS") ? Number(env.STORYTELLER_MAX_SHOTS) : null,
     retentionRewrite: e("STORYTELLER_REWRITE") === "1",
+    hookRewrite: e("STORYTELLER_HOOK") !== "0",
     ...o,
   };
   cfg.quality = quality;

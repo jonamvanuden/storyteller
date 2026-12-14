@@ -221,6 +221,8 @@ function settingsForm(s = {}) {
   return `
   <section class="sect">
     <h3><span>1</span> Story</h3>
+    ${toggle("sHook", s.hookRewrite !== false, "Sharpen the opening hook",
+      "Rewrites only your first sentence so it says it all: the premise and the one detail that can't be true, in under 12 words (e.g. \"Our AI talks to a dead woman every night at 3:12.\"). The rest of your script stays word for word. The film log shows before → after; your original is kept.")}
     ${toggle("sRewrite", s.retentionRewrite, "Rewrite my script for retention",
       "The AI rewrites your script into addictive short-form format: a hook in the first line, questions that open and close, and a cliffhanger at the end. Your original is kept and can be restored. Leave off if your script is already written that way.")}
   </section>
@@ -355,6 +357,7 @@ function readSettings() {
     pacing: $("#sPacing").value,
     maxShots: $("#sMaxShots").value ? Number($("#sMaxShots").value) : "",
     retentionRewrite: $("#sRewrite").checked,
+    hookRewrite: $("#sHook").checked,
     speechSpeed: Number($("#sSpeed").value) || 1,
     motion: $("#sStepped").checked ? "stepped" : "smooth",
     captions: $("#sCaptions").checked,

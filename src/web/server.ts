@@ -39,7 +39,7 @@ interface Job {
   listeners: Set<http.ServerResponse>;
 }
 
-const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "pacing", "maxShots", "retentionRewrite", "artStyle", "imageProvider", "imageServer", "imageFallbackMinutes", "musicProvider"] as const;
+const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "pacing", "maxShots", "retentionRewrite", "hookRewrite", "artStyle", "imageProvider", "imageServer", "imageFallbackMinutes", "musicProvider"] as const;
 const MUSIC_KEYS = ["musicMode", "musicHint", "music"] as const;
 const AUDIO_EXT = [".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac"];
 
@@ -309,6 +309,7 @@ export function createStudio(opts: StudioOptions) {
           if (job(id).running) throw new HttpError(409, "busy");
           await p.write("script.txt", String(body.script ?? "").trim() + "\n");
           await p.remove("script.original.txt"); // the saved text becomes the new source
+          await p.remove("script.rewrite.json"); // ...and gets the hook / retention rewrite again on the next run
           return json(res, { ok: true, note: "re-run from analyze to apply" });
         }
         case "settings": {
@@ -442,6 +443,7 @@ function pickSettings(input: unknown): Partial<StorytellerConfig> {
   if (out.pacing !== undefined && !["slow", "normal", "fast"].includes(String(out.pacing))) delete out.pacing;
   if (out.maxShots !== undefined) out.maxShots = Math.max(3, Math.min(120, Number(out.maxShots) || 0)) || null;
   if (out.retentionRewrite !== undefined) out.retentionRewrite = Boolean(out.retentionRewrite);
+  if (out.hookRewrite !== undefined) out.hookRewrite = Boolean(out.hookRewrite);
   if (out.artStyle !== undefined && !ART_STYLES[String(out.artStyle)]) delete out.artStyle;
   return out as Partial<StorytellerConfig>;
 }
