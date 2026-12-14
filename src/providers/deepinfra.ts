@@ -503,12 +503,21 @@ export class DeepInfra {
         this.timed("edit", model, label, async () => ({ value: await this.editImageOnce(reference, prompt, size, model, t), note: size })),
       );
     } catch (e) {
+      if (e instanceof StoppedError) throw e;
       const fb = this.cfg.editFallbackModel;
       if (!fb || (fb === model && this.cfg.imageProvider !== "local")) throw e;
       // The fallback is a DeepInfra model (e.g. Kontext), also when the main images run locally.
       const cloud = { base: this.cfg.baseUrl, key: this.cfg.apiKey, name: "DeepInfra", editPath: "/v1/images/edits", attempts: 4 };
       return await this.timed("edit", fb, `${label} (fallback)`, async () => ({ value: await this.editImageOnce(reference, prompt, fbSize(size), fb, cloud), note: fbSize(size) }));
     }
+  }
+
+  /** Explicit quality escalation; never send a cloud model ID to a local server. */
+  async editImageOnFallback(reference: Buffer, prompt: string, size: string, label = "quality escalation"): Promise<Buffer> {
+    const model = this.cfg.editFallbackModel;
+    if (!model) throw new Error("No quality escalation model configured");
+    const cloud = { base: this.cfg.baseUrl, key: this.cfg.apiKey, name: "DeepInfra", editPath: "/v1/images/edits", attempts: 4 };
+    return this.imageCall(() => this.timed("edit", model, label, async () => ({ value: await this.editImageOnce(reference, prompt, fbSize(size), model, cloud), note: fbSize(size) })));
   }
 
   private async editImageOnce(

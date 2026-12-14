@@ -1,11 +1,12 @@
 import { promises as fs } from "node:fs";
 import { z } from "zod";
+import { StoppedError } from "../providers/deepinfra.js";
 import { thumbnailJpeg } from "../engine/ffmpeg.js";
 import { colorClause, ONE_IMAGE_FIX } from "../prompts.js";
 import { getArtStyle } from "../styles.js";
 import type { PanelMode } from "../prompts.js";
 import type { Shot } from "../types.js";
-import { drawPanelWith, shotCast, styleAnchor, type PanelContext } from "./panel-artist.js";
+import { drawPanelWith, repairPanel, shotCast, styleAnchor, type PanelContext } from "./panel-artist.js";
 
 export const ISSUE_CODES = [
   "style_mismatch",
@@ -21,7 +22,12 @@ export const ISSUE_CODES = [
 export type IssueCode = (typeof ISSUE_CODES)[number];
 
 /** Problems that always fail a panel, whatever the score. */
-const HARD: IssueCode[] = ["style_mismatch", "photorealistic", "multi_panel", "duplicate_character", "wrong_character", "weak_hook"];
+const HARD: IssueCode[] = [...ISSUE_CODES];
+export const PANEL_QA_VERSION = 2;
+export const CRITERIA_MIN = { identity: 9, content: 9, style: 9, anatomy: 8, composition: 8, storytelling: 8 } as const;
+const rating = z.coerce.number().min(0).max(10);
+const CriteriaSchema = z.object({ identity: rating, content: rating, style: rating, anatomy: rating, composition: rating, storytelling: rating });
+export type Criteria = z.infer<typeof CriteriaSchema>;
 
 /** The first shot is the thumbnail and decides whether anyone stays: it gets this many extra redraws. */
 export const HOOK_EXTRA_RETRIES = 3;
@@ -34,7 +40,7 @@ THIS IS SHOT 1, THE HOOK: the thumbnail and the first second of the film, the mo
 7. QUESTION: the image itself poses one clear, burning question (something wrong, hidden or impossible) → else "weak_hook".
 8. THUMBNAIL: one bold focal point that still reads at phone-thumbnail size; not cluttered → else "weak_hook".
 9. The top fifth should be calm and dark enough for a title over it; busy detail there is a minor issue (lower the score).
-For the hook, score 7 means "a viewer would stop scrolling"; below that it fails.`;
+The hook must score at least 8 overall and meet every independent criterion.`;
 
 export const ReviewSchema = z.object({
   score: z.coerce.number().min(0).max(10),
@@ -42,11 +48,20 @@ export const ReviewSchema = z.object({
   notes: z.string().default(""),
   fix: z.string().default(""),
 });
-export type Review = z.infer<typeof ReviewSchema> & { pass: boolean; hard: IssueCode[] };
+export const PanelReviewSchema = ReviewSchema.extend({ issues: z.array(z.string()), criteria: CriteriaSchema, redraw: z.string().default("") });
+export type Review = z.infer<typeof ReviewSchema> & { pass: boolean; hard: IssueCode[]; criteria?: Criteria; redraw?: string };
+export function evaluatePanel(raw: z.infer<typeof PanelReviewSchema>, threshold = 8): Review {
+  const issues = [...new Set(raw.issues.map((i) => i.trim().toLowerCase().replace(/[\s-]+/g, "_")).filter(Boolean))];
+  const hard = issues.filter((i): i is IssueCode => (HARD as string[]).includes(i));
+  const dimensionsPass = (Object.keys(CRITERIA_MIN) as (keyof Criteria)[]).every((key) => raw.criteria[key] >= CRITERIA_MIN[key]);
+  return { ...raw, issues, hard, pass: raw.score >= Math.max(8, threshold) && issues.length === 0 && dimensionsPass };
+}
+export type RepairStrategy = "initial" | "recheck" | "redraw" | "repair" | "reframe" | "escalate";
 
 export interface Attempt {
   attempt: number;
   mode: PanelMode;
+  strategy?: RepairStrategy;
   file: string;
   fix?: string;
   review: Review | null;
@@ -54,6 +69,7 @@ export interface Attempt {
 }
 
 export interface QAReport {
+  version?: number;
   shotId: string;
   passed: boolean;
   chosen: number;
@@ -75,12 +91,23 @@ Check, strictly:
 4. Speech bubbles, captions, watermarks or signatures → "text_artifacts" (in-world signs are fine).
 5. It should show what the shot description asks → else "wrong_content". Broken hands/limbs → "anatomy".
 
-score: 0-10 overall usability (10 = perfect match, 7 = acceptable).
-issues: list of codes from: ${ISSUE_CODES.join(", ")}.
-fix: one or two concrete sentences to ADD to the image prompt that would correct the problems
-(e.g. "Draw in flat black ink with grey screentone shading like the references, no painterly rendering.").
+Judge all dimensions independently. A beautiful but wrong scene fails. Any real listed defect is a rejection,
+including malformed hands, wrong content and unwanted text. Do not list harmless stylistic preferences.
+Scores 9-10 mean faithful or excellent, 8 means good without visible defects, 7 or less means deficient.
+criteria: identity (all required visible characters match; 10 if none required and none invented),
+content (required narrative facts, objects and actions), style, anatomy (10 if no anatomy is visible),
+composition (one clear shot), storytelling (the intended beat is visually clear).
+Alternative framing is fine when it preserves required narrative facts, identities and action;
+do not require gratuitous hands or a difficult camera angle just because the original describes them.
+issues: list of codes from: ${ISSUE_CODES.join(", ")}; empty only when no real defect is visible.
+fix: concrete editing instructions that target defects and preserve everything correct.
+redraw: when there is a defect, write a NEW concise standalone visual description of an easier-to-draw
+single image that conveys the SAME narrative beat and required objects, action and characters.
+No contradictory camera directions, no invented plot events, no multi-panel layout. If hands or reflections
+are not essential, use a crop or simpler silhouette; if essential, preserve them with simpler staging.
+Do not invent new text or remove essential content. Describe what to draw, not what the failed image looks like.
 
-JSON shape: {"score":number,"issues":string[],"notes":string,"fix":string}`;
+JSON shape: {"score":number,"criteria":{"identity":number,"content":number,"style":number,"anatomy":number,"composition":number,"storytelling":number},"issues":string[],"notes":string,"fix":string,"redraw":string}`;
 
 export async function reviewPanel(ctx: PanelContext, shot: Shot, file: string): Promise<Review> {
   const { di, project, style, cast, world, cfg } = ctx;
@@ -92,19 +119,17 @@ export async function reviewPanel(ctx: PanelContext, shot: Shot, file: string): 
 
   const hook = isHookShot(shot);
   const parts: Parameters<typeof di.visionJSON>[1] = [
-    `SHOT ${shot.id} (${shot.shotType}). Description: ${shot.visual}`,
-    ...(hook ? [`The question this opening image must raise: ${shot.question || "-"}. On-screen hook text (added later, NOT in the image): ${shot.hookText || "-"}`] : []),
+    `SHOT ${shot.id} (${shot.shotType}). Description: ${shot.visual}. Narration (context, not text to draw): ${shot.narration}. Intended action: ${shot.acting || "-"}.`,
+    ...(hook ? [`The question this opening image must raise: ${shot.question || "-"}. Opening narration is added later, NOT in the image.`] : []),
     `Film style: ${style.name}; ${colorClause(style)}; ${style.lineWork}; ${style.shading}. REQUIRED ART STYLE: ${getArtStyle(style.artStyle).qaRule}`,
     `Characters that should appear: ${chars.map((c) => c.prompt).join(" | ") || "none named"}`,
   ];
   for (const r of refs) parts.push({ label: r.label, image: await thumbnailJpeg(project.p(r.file), 512) });
-  parts.push({ label: "CANDIDATE panel to judge:", image: await thumbnailJpeg(file, 768) });
+  parts.push({ label: "CANDIDATE panel to judge:", image: await thumbnailJpeg(file, 1024) });
   if (hook) parts.push({ label: "The SAME candidate at phone-thumbnail size (does it still read?):", image: await thumbnailJpeg(file, 180) });
 
-  const raw = await di.visionJSON(hook ? SYSTEM + HOOK_RULES : SYSTEM, parts, ReviewSchema, { model: cfg.qaModel, label: `art check ${shot.id}` });
-  const issues = raw.issues.map((i) => i.trim().toLowerCase().replace(/[\s-]+/g, "_"));
-  const hard = issues.filter((i): i is IssueCode => (HARD as string[]).includes(i));
-  return { ...raw, issues, hard, pass: raw.score >= cfg.qaThreshold && hard.length === 0 };
+  const raw = await di.visionJSON(hook ? SYSTEM + HOOK_RULES : SYSTEM, parts, PanelReviewSchema, { model: cfg.qaModel, label: `art check ${shot.id}` });
+  return evaluatePanel(raw, cfg.qaThreshold);
 }
 
 /** Shot 1 / the hook: the thumbnail and the first second, checked harder and redrawn more. */
@@ -112,7 +137,7 @@ export function isHookShot(shot: Shot) {
   return shot.loop === "hook" || shot.id === "shot_001";
 }
 
-/** After the same problem this many times in a row, more redraws will not fix it (the prompt itself causes it). */
+/** Repeated defects trigger a different panel strategy (reference QA still uses its own policy). */
 export const SAME_PROBLEM_LIMIT = 3;
 
 /**
@@ -133,64 +158,95 @@ export function nextMode(prev: PanelMode, issues: string[], hasChars: boolean): 
   return prev;
 }
 
-/**
- * Draw → review → (rewrite prompt, change strategy, redraw) until it passes or retries run out.
- * The best-scoring attempt becomes shots/<id>.png; the report goes to shots/.qa/<id>.json.
- */
-export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot): Promise<QAReport> {
+/** Select an alternative, not an endless repetition of the same prompt. */
+export function planRepair(attempts: Attempt[], hasChars: boolean, lastAttempt: boolean, canEscalate: boolean): { strategy: RepairStrategy; mode: PanelMode; source?: Attempt; fix: string; visual?: string } {
+  const reviewed = attempts.filter((a) => a.review);
+  const last = reviewed.at(-1);
+  const r = last?.review;
+  const mode = nextMode(last?.mode ?? "text", r?.issues ?? [], hasChars);
+  const repeated = stuckOn(attempts.map((a) => a.review));
+  const repairable = reviewed.filter((a) => a.review!.score >= 7 && a.review!.issues.length > 0 &&
+    a.review!.issues.every((i) => ["anatomy", "text_artifacts"].includes(i)) &&
+    (a.review!.criteria?.identity ?? 0) >= 9 && (a.review!.criteria?.content ?? 0) >= 9 &&
+    (a.review!.criteria?.style ?? 0) >= 9);
+  const source = repairable.sort((a, b) => score(b) - score(a))[0];
+  const baseFix = [r?.fix, r?.issues.includes("multi_panel") ? ONE_IMAGE_FIX : "", "Preserve the same narrative event, required characters and approved art style."].filter(Boolean).join(" ");
+  const simple = [baseFix, "Use a simple single-camera composition with one focal action; crop unnecessary hands and avoid unnecessary complex reflections. Keep all essential objects and actions."].join(" ");
+  if (lastAttempt && canEscalate) return { strategy: "escalate", mode, source: source && !repeated.length ? source : undefined, fix: simple, visual: r?.redraw || undefined };
+  if (repeated.length || attempts.length >= 4) return { strategy: "reframe", mode: hasChars ? (last?.mode === "single-ref" ? "sheet" : "single-ref") : (last?.mode === "style-ref" ? "text" : "style-ref"), fix: simple, visual: r?.redraw || undefined };
+  if (source && !attempts.some((a) => a.strategy === "repair")) return { strategy: "repair", mode: source.mode, source, fix: [source.review?.fix, baseFix].filter(Boolean).join(" ") };
+  if ((attempts.length >= 3 || lastAttempt) && r?.redraw) return { strategy: "reframe", mode, fix: simple, visual: r.redraw };
+  return { strategy: "redraw", mode, fix: baseFix };
+}
+
+/** Only verified candidates become final panels; existing panels may be rechecked without regenerating them. */
+export async function drawSupervisedPanel(ctx: PanelContext, shot: Shot, opts: { recheck?: boolean } = {}): Promise<QAReport> {
   const { project, cfg, log } = ctx;
   const { chars } = shotCast(shot, ctx.cast, ctx.world);
   const attempts: Attempt[] = [];
-  let mode: PanelMode | undefined;
-  let fix: string | undefined;
-
-  const retries = isHookShot(shot) ? cfg.qaRetries + HOOK_EXTRA_RETRIES : cfg.qaRetries;
-  for (let n = 0; n <= retries; n++) {
-    const out = `shots/.qa/${shot.id}-a${n + 1}.png`;
-    const drawn = await drawPanelWith(ctx, shot, { mode, fix, out });
-    const a: Attempt = { attempt: n + 1, mode: drawn.mode, file: out, fix, review: null };
+  const final = "shots/" + shot.id + ".png";
+  const reportPath = "shots/.qa/" + shot.id + ".json";
+  const retryLimit = () => Math.max(0, Math.min(30, Math.floor(Number.isFinite(cfg.qaRetries) ? cfg.qaRetries : 0))) + (isHookShot(shot) ? HOOK_EXTRA_RETRIES : 0);
+  const rechecking = Boolean(opts.recheck && project.has(final));
+  let budget = 1 + retryLimit() + Number(rechecking);
+  for (let n = 0; n < budget; n++) {
+    budget = Math.min(budget, 1 + retryLimit() + Number(rechecking));
+    if (n >= budget) break;
+    const out = "shots/.qa/" + shot.id + "-a" + (n + 1) + ".png";
+    const fallback = Boolean(cfg.editFallbackModel && (cfg.imageProvider === "local" || cfg.editFallbackModel !== cfg.editModel));
+    const plan = n === 0 ? undefined : planRepair(attempts, chars.length > 0, n === budget - 1, fallback);
+    const strategy: RepairStrategy = n === 0 ? (rechecking ? "recheck" : "initial") : plan!.strategy;
+    const a: Attempt = { attempt: n + 1, mode: plan?.mode ?? (chars.length ? "sheet" : "text"), strategy, file: out, fix: plan?.fix, review: null };
+    await project.remove(out);
     try {
-      a.review = await reviewPanel(ctx, shot, project.p(out));
+      if (strategy === "recheck") await project.write(out, await fs.readFile(project.p(final)));
+      else if (plan?.source) {
+        const repaired = await repairPanel(ctx, shot, plan.source.file, { out, fix: plan.fix, escalate: strategy === "escalate" });
+        a.mode = repaired.mode;
+      } else {
+        const reframe = strategy === "reframe" || strategy === "escalate";
+        const simpler = reframe ? { ...shot, visual: plan?.visual || shot.visual, angle: "", acting: "" } : shot;
+        const drawn = await drawPanelWith(ctx, simpler, { mode: plan?.mode, fix: plan?.fix, out, reframe, escalate: strategy === "escalate" });
+        a.mode = drawn.mode;
+      }
     } catch (e) {
-      a.error = (e as Error).message.slice(0, 200);
-      log(`  ⚠ ${shot.id}: QA check unavailable (${a.error}); keeping panel`);
+      if (e instanceof StoppedError) throw e;
+      a.error = "Generation: " + (e as Error).message.slice(0, 180);
       attempts.push(a);
-      break;
+      log("  ⚠ " + shot.id + ": " + a.error);
+      continue;
+    }
+    for (let check = 0; check < 2; check++) {
+      try {
+        a.review = await reviewPanel(ctx, shot, project.p(out));
+        a.error = undefined;
+        break;
+      } catch (e) {
+        if (e instanceof StoppedError) throw e;
+        a.error = (e as Error).message.slice(0, 200);
+        log("  ⚠ " + shot.id + ": QA check unavailable (" + a.error + "), " + (check === 0 ? "retrying review" : "unverified"));
+      }
     }
     attempts.push(a);
     const r = a.review;
-    if (r.pass) {
-      if (n > 0) log(`  ✓ ${shot.id}: fixed on attempt ${n + 1} (score ${r.score})`);
-      else log(`  ✓ ${shot.id}: art check passed (${r.score}/10)${r.issues.length ? ` · minor: ${r.issues.join(", ")}` : ""}`);
+    if (r?.pass) {
+      log("  ✓ " + shot.id + ": " + (n > 0 ? "fixed on attempt " + (n + 1) + " (score " + r.score + ")" : "art check passed (" + r.score + "/10)"));
       break;
     }
-    if (n === retries) {
-      log(`  ⚠ ${shot.id}: still off after ${n + 1} attempts (${r.issues.join(", ") || `score ${r.score}`}); keeping the best one`);
-      break;
-    }
-    const stuck = stuckOn(attempts.map((x) => x.review));
-    if (stuck.length) {
-      log(`  ⚠ ${shot.id}: ${stuck.join(", ")} ${SAME_PROBLEM_LIMIT} times in a row, more redraws won't change it; keeping the best of ${n + 1}`);
-      break;
-    }
-    mode = nextMode(drawn.mode, r.issues, chars.length > 0);
-    fix = [r.fix, r.issues.includes("multi_panel") ? ONE_IMAGE_FIX : ""].filter(Boolean).join(" ");
-    log(`  ↻ ${shot.id}: ${r.issues.join(", ") || "low score"} (score ${r.score}) → redrawing (${mode})`);
-    if (r.notes) log(`     reviewer: ${r.notes.slice(0, 140)}`);
-    if (fix) log(`     fix added to prompt: ${fix.slice(0, 140)}`);
+    if (!r) break;
+    if (n + 1 < budget) log("  ↻ " + shot.id + ": " + (r.issues.join(", ") || "low criterion score") + " (score " + r.score + ") → escalating repair");
+    if (r.notes) log("     reviewer: " + r.notes.slice(0, 140));
   }
 
-  const best = attempts.reduce((b, a) => (score(a) > score(b) ? a : b), attempts[0]!);
-  await fs.copyFile(project.p(best.file), project.p(`shots/${shot.id}.png`));
-  const report: QAReport = {
-    shotId: shot.id,
-    passed: Boolean(best.review?.pass) || (attempts.length === 1 && !!best.error),
-    chosen: best.attempt,
-    score: best.review?.score ?? null,
-    attempts,
-  };
-  await project.writeJson(`shots/.qa/${shot.id}.json`, report);
+  const passed = attempts.find((a) => a.review?.pass);
+  const best = passed ?? attempts.reduce((b, a) => score(a) > score(b) ? a : b, attempts[0]!);
+  const report: QAReport = { version: PANEL_QA_VERSION, shotId: shot.id, passed: Boolean(passed), chosen: best.attempt, score: best.review?.score ?? null, attempts };
+  if (passed) await fs.copyFile(project.p(passed.file), project.p(final));
+  else {
+    await project.remove(final);
+    log("  ⚠ " + shot.id + ": QA exhausted after " + attempts.length + " attempt(s); no panel accepted");
+  }
+  await project.writeJson(reportPath, report);
   return report;
 }
-
-const score = (a: Attempt) => (a.review ? a.review.score - (a.review.hard.length ? 5 : 0) : -1);
+const score = (a: Attempt) => a.review ? a.review.score - a.review.issues.length * 2 : -1;

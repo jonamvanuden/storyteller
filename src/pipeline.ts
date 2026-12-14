@@ -8,7 +8,7 @@ import { directArt } from "./directors/art-director.js";
 import { buildWorld, castCharacters } from "./directors/casting-director.js";
 import { storyboard } from "./directors/storyboard-director.js";
 import { drawPanelWith, type PanelContext } from "./directors/panel-artist.js";
-import { drawSupervisedPanel, type QAReport } from "./directors/continuity-supervisor.js";
+import { drawSupervisedPanel, PANEL_QA_VERSION, type QAReport } from "./directors/continuity-supervisor.js";
 import { editTimeline, hookLine } from "./directors/film-editor.js";
 import { renderTimeline } from "./engine/render.js";
 import { renderWithRemotion } from "./engine/remotion.js";
@@ -137,7 +137,7 @@ export function qaLine(q: QAStats): string {
     `${q.rejected} image${q.rejected === 1 ? "" : "s"} rejected`,
     `${q.redraws} redraw${q.redraws === 1 ? "" : "s"}`,
     q.fixed ? `${q.fixed} fixed` : "",
-    q.belowStandard.length ? `${q.belowStandard.length} kept below standard (${q.belowStandard.join(", ")})` : "",
+    q.belowStandard.length ? `${q.belowStandard.length} blocked below standard (${q.belowStandard.join(", ")})` : "",
     q.unchecked ? `${q.unchecked} unchecked (art check unavailable)` : "",
     reasons ? `reasons: ${reasons}` : "",
   ].filter(Boolean).join(" · ");
@@ -275,6 +275,17 @@ export class Production {
     if (this.cfg.imageProvider === "local" && this.cfg.imageServer === "runpod" && !this.cfg.imageBaseUrl)
       throw new Error("Image generation is set to RunPod, but no RunPod URL is set: put STORYTELLER_RUNPOD_URL (and STORYTELLER_RUNPOD_KEY) in .env and restart, or pick Local PC / DeepInfra");
     if (opts.from) await this.invalidate(opts.from);
+    // Normal resume migrates existing films to strict QA without regenerating accepted artwork.
+    // The explicit render-only command retains its no-AI contract for completed legacy films.
+    if (!opts.from && this.cfg.qa && toIdx >= STAGES.indexOf("panels") && this.project.has(OUTPUT.panels) && this.project.has("storyboard.json")) {
+      const board = await this.project.readJson<Storyboard>("storyboard.json");
+      if ((await Promise.all(board.shots.map((shot) => this.panelAccepted(shot)))).some((ok) => !ok)) {
+        await this.project.remove(OUTPUT.panels);
+        await this.project.remove(OUTPUT.timeline);
+        await this.project.remove(OUTPUT.render);
+        this.log("  🔎 Rechecking existing panels against the strict QA gate");
+      }
+    }
     const t0 = Date.now();
     this.header();
     for (let i = fromIdx; i <= toIdx; i++) {
@@ -330,7 +341,17 @@ export class Production {
     const shot = board.shots.find((s) => s.id === id);
     if (!shot) throw new Error(`no shot ${id} (have ${board.shots[0]?.id}..${board.shots.at(-1)?.id})`);
     this.log(`▶ redrawing ${id}`);
-    await this.drawShot(shot, await this.panelContext());
+    // Never leave an old successful timeline/render available if this replacement fails.
+    await this.project.remove(OUTPUT.timeline);
+    await this.project.remove(OUTPUT.render);
+    await this.project.remove(OUTPUT.panels);
+    await this.project.remove(`shots/${id}.png`);
+    await this.project.remove(`shots/.qa/${id}.json`);
+    const accepted = await this.drawShot(shot, await this.panelContext());
+    if (!accepted) {
+      await this.project.remove(OUTPUT.panels);
+      throw new Error("QA exhausted for " + id + "; no rejected panel was accepted. Resume to retry.");
+    }
     if (this.cfg.qa) this.log(`  🔎 art check: ${qaLine(this.stats.qa)}`);
     if (opts.narration && this.project.has("narration.json")) {
       const clips = await this.project.readJson<NarrationClip[]>("narration.json");
@@ -449,14 +470,16 @@ export class Production {
         const ctx = await this.panelContext();
         if (this.cfg.qa) this.log(`  art check on: ${shortModel(this.cfg.qaModel)}, up to ${this.cfg.qaRetries} redraws per panel`);
         let done = 0;
-        const todo = board.shots.filter((s) => !p.has(`shots/${s.id}.png`)).length;
+        const pending = (await Promise.all(board.shots.map(async (shot) => ({ shot, accepted: await this.panelAccepted(shot) })))).filter((s) => !s.accepted).map((s) => s.shot);
+        const todo = pending.length;
+        const blocked: string[] = [];
         const before = { ...this.stats.qa, belowStandard: [...this.stats.qa.belowStandard], reasons: { ...this.stats.qa.reasons } };
         // On RunPod every panel is queued at once: the GPU draws the next one while earlier ones are reviewed
-        await pool(board.shots, this.cfg.panelConcurrency ?? this.cfg.concurrency, async (shot) => {
-          if (p.has(`shots/${shot.id}.png`)) return;
+        await pool(pending, this.cfg.panelConcurrency ?? this.cfg.concurrency, async (shot) => {
           this.log(`  ✏ ${shot.id}: ${clip(shot.visual, 90)}`);
-          await this.drawShot(shot, ctx);
-          this.log(`  ▣ ${shot.id} drawn (${++done}/${todo})`);
+          const accepted = await this.drawShot(shot, ctx, true);
+          if (!accepted) blocked.push(shot.id);
+          this.log(`  ▣ ${shot.id} ${accepted ? "accepted" : "blocked"} (${++done}/${todo})`);
         });
         if (this.cfg.qa) {
           const q = this.stats.qa;
@@ -472,6 +495,11 @@ export class Production {
           };
           this.log(`  🔎 art check: ${qaLine(stage)}`);
           await p.writeJson("shots/.qa/summary.json", stage);
+        }
+        if (blocked.length) {
+          await p.remove(OUTPUT.timeline);
+          await p.remove(OUTPUT.render);
+          throw new Error("QA exhausted for " + blocked.sort().join(", ") + "; no rejected panel was accepted. Resume to retry only blocked shots.");
         }
         await p.write("shots/.done", new Date().toISOString());
         break;
@@ -546,10 +574,24 @@ export class Production {
     return { di: this.di, project: this.project, style: await this.style(), cast: await this.cast(), world: await this.world(), cfg: this.cfg, log: this.log };
   }
 
+  private async panelAccepted(shot: Shot): Promise<boolean> {
+    if (!this.project.has(`shots/${shot.id}.png`)) return false;
+    if (!this.cfg.qa) return true;
+    try {
+      const report = await this.project.readJson<QAReport>(`shots/.qa/${shot.id}.json`);
+      return report.version === PANEL_QA_VERSION && report.passed === true && report.attempts.some((a) => a.attempt === report.chosen && a.review?.pass && a.review.criteria);
+    } catch { return false; }
+  }
+
   /** Draw one panel, through the continuity supervisor when QA is on. */
-  private async drawShot(shot: Shot, ctx: PanelContext) {
-    if (this.cfg.qa) this.countQA(await drawSupervisedPanel(ctx, shot));
-    else await drawPanelWith(ctx, shot);
+  private async drawShot(shot: Shot, ctx: PanelContext, recheck = false): Promise<boolean> {
+    if (this.cfg.qa) {
+      const report = await drawSupervisedPanel(ctx, shot, { recheck });
+      this.countQA(report);
+      return report.passed;
+    }
+    await drawPanelWith(ctx, shot);
+    return true;
   }
 
   private countQA(r: QAReport) {
@@ -560,10 +602,10 @@ export class Production {
     q.rejected += failed.length;
     for (const a of failed) for (const i of a.review!.issues.length ? a.review!.issues : ["low_score"]) q.reasons[i] = (q.reasons[i] ?? 0) + 1;
     const first = r.attempts[0]!;
-    if (!first.review) q.unchecked++;
-    else if (first.review.pass) q.passedFirst++;
-    else if (r.attempts.some((a) => a.review?.pass)) q.fixed++;
-    else q.belowStandard.push(r.shotId);
+    if (r.attempts.some((a) => !a.review)) q.unchecked++;
+    if (first.review?.pass) q.passedFirst++;
+    else if (r.passed) q.fixed++;
+    if (!r.passed) q.belowStandard.push(r.shotId);
   }
 
   private async makeMusic(): Promise<MusicInfo> {

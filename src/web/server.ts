@@ -457,10 +457,11 @@ async function readQa(dir: string) {
     try {
       const r = JSON.parse(await fs.readFile(path.join(qaDir, f), "utf8")) as {
         shotId: string;
+        version?: number;
         passed: boolean;
         score: number | null;
         chosen: number;
-        attempts: { attempt: number; mode: string; file: string; fix?: string; error?: string; review: { score: number; pass: boolean; issues: string[]; notes: string; fix: string } | null }[];
+        attempts: { attempt: number; mode: string; strategy?: string; file: string; fix?: string; error?: string; review: { score: number; pass: boolean; issues: string[]; notes: string; fix: string; criteria?: Record<string, number> } | null }[];
       };
       const chosen = r.attempts[r.chosen - 1]?.review;
       // every try, with its picture (cache-busted by mtime) and the art check's verdict, for the storyboard's ‹ › browser
@@ -471,6 +472,8 @@ async function readQa(dir: string) {
           file: existsSync(abs) ? a.file : null,
           v: existsSync(abs) ? Math.round(statSync(abs).mtimeMs) : 0,
           mode: a.mode,
+          strategy: a.strategy,
+          criteria: a.review?.criteria,
           score: a.review?.score ?? null,
           pass: a.review?.pass ?? null,
           issues: a.review?.issues ?? [],
@@ -479,7 +482,7 @@ async function readQa(dir: string) {
           error: a.error ?? "",
         };
       });
-      out[r.shotId] = { passed: r.passed, score: r.score, attempts: r.attempts.length, chosen: r.chosen, issues: chosen?.issues ?? [], notes: chosen?.notes ?? "", tries };
+      out[r.shotId] = { version: r.version, passed: r.passed, score: r.score, attempts: r.attempts.length, chosen: r.chosen, issues: chosen?.issues ?? [], notes: chosen?.notes ?? "", tries };
     } catch {
       /* ignore broken report */
     }

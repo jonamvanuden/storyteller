@@ -49,9 +49,11 @@ describe("the first shot: premise + question + readable text", () => {
     expect(logs).toContain('  🪝 hook text on the first image: "WHO STILL WORKS HERE?"');
   }, 60_000);
 
-  it("3 + 4. the renderer shows title + hook from frame 0 and the first caption whole", () => {
+  it("3 + 4. the renderer shows only the opening narration from frame 0", () => {
     const film = readFileSync(path.join(__dirname, "../src/remotion/Film.tsx"), "utf8");
-    expect(film).toContain("hook={timeline.hook}");
+    expect(film).not.toContain("hook={timeline.hook}");
+    expect(film).toContain("<OpeningOverlay text={opener}");
+    expect(film).toContain("!(titleCard && l.from === 0)");
     expect(film).not.toContain("spring({ frame: f - 4"); // no slam-in from nothing
     expect(film).toMatch(/const first = l\.from === 0;/);
     expect(film).toMatch(/shown = first \? words\.length/);

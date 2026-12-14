@@ -1,88 +1,112 @@
 import { describe, expect, it } from "vitest";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Production } from "../src/pipeline.js";
-import { nextMode, type QAReport } from "../src/directors/continuity-supervisor.js";
+import { evaluatePanel, nextMode, planRepair, PANEL_QA_VERSION, type QAReport, type Attempt } from "../src/directors/continuity-supervisor.js";
 import { SCRIPT, fakeDeepInfra } from "./fake-deepinfra.js";
 
-const cfg = { apiKey: "test", width: 360, height: 640, fps: 12, concurrency: 1, engine: "ffmpeg" as const, musicMode: "none" as const, qaRetries: 2, pacing: "fast" as const };
+const cfg = { apiKey: "test", width: 360, height: 640, fps: 12, concurrency: 1, engine: "ffmpeg" as const, musicMode: "none" as const, qaRetries: 4, pacing: "fast" as const };
+const criteria = { identity: 9, content: 9, style: 9, anatomy: 9, composition: 9, storytelling: 9 };
+const raw = { score: 9, issues: [] as string[], notes: "", fix: "", redraw: "", criteria };
+const report = (dir: string, id: string) => JSON.parse(readFileSync(path.join(dir, "shots/.qa/" + id + ".json"), "utf8")) as QAReport;
+const panel = (dir: string, id: string) => path.join(dir, "shots/" + id + ".png");
 
-describe("nextMode", () => {
-  it("picks a strategy from the problem", () => {
-    expect(nextMode("sheet", ["multi_panel"], true)).toBe("single-ref");
-    expect(nextMode("sheet", ["duplicate_character"], true)).toBe("single-ref");
-    expect(nextMode("text", ["multi_panel"], false)).toBe("text");
-    expect(nextMode("text", ["style_mismatch"], false)).toBe("style-ref");
-    expect(nextMode("sheet", ["photorealistic"], true)).toBe("style-ref");
-    expect(nextMode("sheet", ["anatomy"], true)).toBe("sheet");
+describe("strict panel QA", () => {
+  it("rejects every critical defect and a low dimension even with a high overall score", () => {
+    expect(evaluatePanel(raw).pass).toBe(true);
+    for (const issue of ["anatomy", "wrong_content", "text_artifacts", "style mismatch", "unexpected_issue"]) {
+      expect(evaluatePanel({ ...raw, issues: [issue] }).pass).toBe(false);
+    }
+    expect(evaluatePanel({ ...raw, criteria: { ...criteria, identity: 8 } }).pass).toBe(false);
+    expect(evaluatePanel({ ...raw, criteria: { ...criteria, content: 7 } }).pass).toBe(false);
+    expect(evaluatePanel({ ...raw, score: 7 }).pass).toBe(false);
   });
-});
 
-describe("continuity supervisor", () => {
-  it("detects off panels, rewrites the prompt, redraws with a better strategy, keeps the best", async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "st-qa-"));
-    const { fetchImpl, calls } = fakeDeepInfra({
-      reviews: {
-        // Daniel shot comes back as a comic page → single-ref redraw passes
-        shot_003: [{ score: 4, issues: ["multi_panel"], fix: "One full-bleed image of Daniel only." }],
-        // old-man-style problem: no characters, wrong style three times, 2nd is least bad
-        shot_002: [
-          { score: 3, issues: ["style_mismatch"], fix: "Flat black ink with grey screentones like the references." },
-          { score: 6, issues: ["style_mismatch"], fix: "Thicker ink outlines." },
-          { score: 4, issues: ["style mismatch"] },
-        ],
-      },
-    });
-    const logs: string[] = [];
+  it("selects different strategies and does not stop at three identical defects", () => {
+    expect(nextMode("sheet", ["multi_panel"], true)).toBe("single-ref");
+    expect(nextMode("text", ["style_mismatch"], false)).toBe("style-ref");
+    const a: Attempt = { attempt: 1, file: "x", mode: "sheet", strategy: "initial",
+      review: evaluatePanel({ ...raw, score: 8, issues: ["anatomy"], fix: "Correct the hand." }) };
+    expect(planRepair([a], true, false, false).strategy).toBe("repair");
+    const b: Attempt = { ...a, review: evaluatePanel({ ...raw, issues: ["wrong_content"], redraw: "A simpler view of the same event." }) };
+    expect(planRepair([b, b, b], true, false, false)).toMatchObject({ strategy: "reframe", visual: "A simpler view of the same event." });
+    expect(planRepair([b, b, b], true, true, true).strategy).toBe("escalate");
+  });
+
+  it("actually edits a candidate, reframes after repeated failure, and publishes only passing panels", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "st-strict-qa-"));
+    const anatomy = { score: 8, issues: ["anatomy"], fix: "Correct the malformed hand." };
+    const wrong = { score: 8, issues: ["wrong_content"], redraw: "A simple view of the original propaganda billboard." };
+    const { fetchImpl, calls } = fakeDeepInfra({ reviews: {
+      shot_003: [anatomy],
+      shot_002: [wrong, wrong, wrong, wrong],
+    } });
     await Production.create(dir, SCRIPT, cfg, fetchImpl);
-    const prod = new Production(dir, cfg, fetchImpl, (m) => logs.push(m));
+    const prod = new Production(dir, cfg, fetchImpl, () => {});
     await prod.run({ to: "panels" });
-
-    // 6 shots reviewed once + 1 redraw for shot_003 + 2 redraws for shot_002
-    expect(calls.vision).toHaveLength(6 + 1 + 2);
-    expect(calls.vision.every((v) => v.model === "Qwen/Qwen3-VL-30B-A3B-Instruct")).toBe(true); // medium preset
-    expect(calls.vision.find((v) => v.shot === "shot_003")!.images).toBeGreaterThanOrEqual(2); // ref(s) + candidate
-
-    const r3 = JSON.parse(readFileSync(path.join(dir, "shots/.qa/shot_003.json"), "utf8")) as QAReport;
-    expect(r3.passed).toBe(true);
-    expect(r3.attempts.map((a) => a.mode)).toEqual(["sheet", "single-ref"]);
-    expect(r3.attempts[1]!.fix).toContain("One full-bleed image of Daniel only.");
-
-    const r2 = JSON.parse(readFileSync(path.join(dir, "shots/.qa/shot_002.json"), "utf8")) as QAReport;
-    expect(r2.passed).toBe(false);
-    expect(r2.attempts.map((a) => a.mode)).toEqual(["text", "style-ref", "style-ref"]);
-    expect(r2.chosen).toBe(2);
-    expect(r2.attempts[2]!.review!.hard).toEqual(["style_mismatch"]); // "style mismatch" normalised
-    expect(readFileSync(path.join(dir, "shots/shot_002.png")).equals(readFileSync(path.join(dir, "shots/.qa/shot_002-a2.png")))).toBe(true);
-
-    // the reviewer's fix and the single-panel rule reach the next prompt
-    const fixed = calls.prompts.filter((p) => p.prompt.includes("Flat black ink with grey screentones"));
-    expect(fixed).toHaveLength(1);
-    expect(fixed[0]!.kind).toBe("edit"); // style-ref redraw uses the style anchor
-    expect(fixed[0]!.prompt).toMatch(/ONLY for its art style/);
-    const panelPrompts = calls.prompts.filter((p) => !/Character reference portrait|Background art/.test(p.prompt));
-    expect(panelPrompts).toHaveLength(6 + 1 + 2);
-    expect(panelPrompts.every((p) => /single full-bleed/.test(p.prompt))).toBe(true);
-
-    expect(logs.some((l) => l.includes("↻ shot_003: multi_panel"))).toBe(true);
-    expect(logs.some((l) => l.includes("✓ shot_003: fixed on attempt 2"))).toBe(true);
-    expect(logs.some((l) => l.includes("⚠ shot_002: still off after 3 attempts"))).toBe(true);
-
-    // rejection counts
-    expect(prod.stats.qa).toMatchObject({ panels: 6, passedFirst: 4, rejected: 4, redraws: 3, fixed: 1, belowStandard: ["shot_002"], reasons: { style_mismatch: 3, multi_panel: 1 } });
-    expect(logs).toContain("  🔎 art check: 6 panels checked · 4 passed first time · 4 images rejected · 3 redraws · 1 fixed · 1 kept below standard (shot_002) · reasons: style_mismatch 3, multi_panel 1");
-    expect(JSON.parse(readFileSync(path.join(dir, "shots/.qa/summary.json"), "utf8")).rejected).toBe(4);
+    const repaired = report(dir, "shot_003");
+    expect(repaired.version).toBe(PANEL_QA_VERSION);
+    expect(repaired.passed).toBe(true);
+    expect(repaired.attempts.map((a) => a.strategy)).toEqual(["initial", "repair"]);
+    expect(calls.prompts.some((p) => p.kind === "edit" && p.prompt.includes("Edit this existing panel"))).toBe(true);
+    const reframed = report(dir, "shot_002");
+    expect(reframed.passed).toBe(true);
+    expect(reframed.attempts).toHaveLength(5);
+    expect(reframed.attempts[3]!.strategy).toBe("reframe");
+    expect(calls.prompts.some((p) => p.prompt.includes("A simple view of the original propaganda billboard."))).toBe(true);
+    expect(readFileSync(panel(dir, "shot_002")).equals(readFileSync(path.join(dir, reframed.attempts[4]!.file)))).toBe(true);
+    expect(existsSync(path.join(dir, "shots/.done"))).toBe(true);
   }, 120_000);
 
-  it("never blocks the film when the vision model is unavailable", async () => {
-    const dir = mkdtempSync(path.join(os.tmpdir(), "st-qa-down-"));
-    const { fetchImpl, calls } = fakeDeepInfra({ visionDown: true });
+  it("blocks exhausted shots without approval; resume retries only unfinished shots", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "st-strict-block-"));
+    const wrong = { score: 9, issues: ["wrong_content"] };
+    const { fetchImpl, calls } = fakeDeepInfra({ reviews: { shot_002: [wrong, wrong, wrong] } });
+    const limited = { ...cfg, qaRetries: 2 };
+    await Production.create(dir, SCRIPT, limited, fetchImpl);
+    const prod = new Production(dir, limited, fetchImpl, () => {});
+    await expect(prod.run({ to: "panels" })).rejects.toThrow("QA exhausted for shot_002");
+    expect(report(dir, "shot_002").passed).toBe(false);
+    expect(existsSync(panel(dir, "shot_002"))).toBe(false);
+    expect(existsSync(path.join(dir, "shots/.done"))).toBe(false);
+    expect(existsSync(panel(dir, "shot_003"))).toBe(true);
+    const before = calls.vision.length;
+    await prod.run({ to: "panels" });
+    expect(calls.vision.slice(before).map((v) => v.shot)).toEqual(["shot_002"]);
+    expect(report(dir, "shot_002").passed).toBe(true);
+    expect(existsSync(path.join(dir, "shots/.done"))).toBe(true);
+  }, 120_000);
+
+  it("rechecks a legacy panel on resume without redrawing an acceptable image", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "st-strict-legacy-"));
+    const { fetchImpl, calls } = fakeDeepInfra();
+    await Production.create(dir, SCRIPT, cfg, fetchImpl);
+    const prod = new Production(dir, cfg, fetchImpl, () => {});
+    await prod.run({ to: "panels" });
+    const r = report(dir, "shot_002");
+    delete r.version;
+    writeFileSync(path.join(dir, "shots/.qa/shot_002.json"), JSON.stringify(r));
+    const images = calls.gen + calls.edit;
+    const before = calls.vision.length;
+    await prod.run({ to: "panels" });
+    expect(calls.gen + calls.edit).toBe(images);
+    expect(calls.vision.slice(before).map((v) => v.shot)).toEqual(["shot_002"]);
+    expect(report(dir, "shot_002").attempts[0]!.strategy).toBe("recheck");
+  }, 120_000);
+
+  it("does not mark unchecked images passed when vision is unavailable", async () => {
+    const dir = mkdtempSync(path.join(os.tmpdir(), "st-strict-down-"));
+    const { fetchImpl } = fakeDeepInfra({ visionDown: true });
     const logs: string[] = [];
     await Production.create(dir, SCRIPT, cfg, fetchImpl);
-    await new Production(dir, cfg, fetchImpl, (m) => logs.push(m)).run({ to: "panels" });
-    for (let i = 1; i <= 6; i++) expect(existsSync(path.join(dir, `shots/shot_00${i}.png`))).toBe(true);
-    expect(calls.gen + calls.edit).toBe(4 + 6); // no redraws
-    expect(logs.filter((l) => l.includes("QA check unavailable"))).toHaveLength(6);
+    await expect(new Production(dir, cfg, fetchImpl, (m) => logs.push(m)).run({ to: "panels" })).rejects.toThrow("QA exhausted");
+    for (let i = 1; i <= 6; i++) {
+      const id = "shot_00" + i;
+      expect(existsSync(panel(dir, id))).toBe(false);
+      expect(report(dir, id).passed).toBe(false);
+      expect(report(dir, id).attempts).toHaveLength(1);
+    }
+    expect(logs.some((l) => l.includes("retrying review"))).toBe(true);
   }, 120_000);
 });

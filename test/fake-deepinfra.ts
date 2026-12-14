@@ -79,7 +79,7 @@ export interface Calls {
 }
 
 /** Scripted reviewer: per shot (or "portrait:<id>" / "location:<id>"), a queue of reviews; anything else passes with 9. */
-export type ReviewScript = Record<string, { score: number; issues: string[]; fix?: string }[]>;
+export type ReviewScript = Record<string, { score: number; issues: string[]; fix?: string; redraw?: string; criteria?: { identity: number; content: number; style: number; anatomy: number; composition: number; storytelling: number } }[]>;
 
 export const SCORE = { prompt: "dark ambient, low strings, sparse piano, 70 bpm, rain texture, instrumental, no vocals, cinematic underscore", mood: "melancholic", bpm: 70 };
 
@@ -110,7 +110,7 @@ export function fakeDeepInfra(opts: { imageDelayMs?: number; imageStatus?: numbe
         const shot = String(parts.find((p) => p.type === "text")?.text ?? "").match(/SHOT (shot_\d+)/)?.[1] ?? "?";
         calls.vision.push({ shot, images: parts.filter((p) => p.type === "image_url").length, model: body.model });
         const r = queues[shot]?.shift() ?? { score: 9, issues: [] };
-        return json({ choices: [{ message: { content: JSON.stringify({ notes: "", fix: "", ...r }) } }] });
+        return json({ choices: [{ message: { content: JSON.stringify({ notes: "", fix: "", redraw: "", criteria: { identity: 9, content: 9, style: 9, anatomy: 9, composition: 9, storytelling: 9 }, ...r }) } }] });
       }
       const sys: string = body.messages[0].content;
       if (sys.includes("hook editor")) {

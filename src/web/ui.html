@@ -301,7 +301,7 @@ function settingsForm(s = {}) {
   <section class="sect">
     <h3><span>6</span> Quality control</h3>
     ${toggle("sQa", s.qa !== false, "AI art check + automatic redraw",
-      "A vision AI checks every image. If one is in the wrong style, shows several panels, or draws a character wrong, it fixes the prompt and redraws. Costs a little more but catches off images like the odd old man.",
+      "Strict vision checks reject defects and low individual scores. The director automatically edits, redraws, or simplifies failed panels. Exhausted shots block rendering rather than passing bad art.",
       `onchange="document.getElementById('sQa').dataset.touched=1"`)}
   </section>`;
 }
@@ -553,7 +553,8 @@ function statusCard(info, now) {
     return `<div class="statuscard ok"><b>🎬 Film ready</b>${tl ? ` <span class="muted">· ${tl.duration.toFixed(1)}s · ${tl.shots.length} shots · images on ${info.imageProvider !== "local" ? "DeepInfra" : info.imageServer === "runpod" ? "RunPod" : "your PC"}</span>` : ""}</div>`;
   }
   if (info.stages.some((s) => s.done)) {
-    const next = info.stages.find((s) => !s.done);
+    const legacyQA = all && info.settings?.qa !== false && Boolean(info.storyboard?.shots?.some((s) => info.qa?.[s.id]?.version !== 2 || !info.qa?.[s.id]?.passed));
+  const next = info.stages.find((s) => !s.done);
     return `<div class="statuscard"><b>⏸ Paused before ${esc(LABEL[next.stage])}</b><div class="sc-hint">Everything up to here is saved. Continue makes the rest.</div>${saved ? `<div class="sc-saved">Saved: ${saved}</div>` : ""}</div>`;
   }
   return `<div class="statuscard"><b>Ready to direct</b> <span class="muted">· nothing made yet</span></div>`;
@@ -570,7 +571,7 @@ function controls(info) {
   const nextTxt = next ? ` <span class="sub">from ${LABEL[next.stage]}${next.count ? ` (${next.count.done}/${next.count.total})` : ""}</span>` : "";
   const doneStages = info.stages.filter((s) => s.done).map((s) => s.stage);
   return `<div class="row controls">
-      <button class="btn primary" ${running || all ? "disabled" : ""} onclick="run()">${all ? "✓ Complete" : any ? `Continue ▶${nextTxt}` : "Direct ▶"}</button>
+      <button class="btn primary" ${running || (all && !legacyQA) ? "disabled" : ""} onclick="run()">${legacyQA ? "Recheck & repair panels ▶" : all ? "✓ Complete" : any ? `Continue ▶${nextTxt}` : "Direct ▶"}</button>
       <span class="redo"><select id="fromStage" ${running || !any ? "disabled" : ""} onchange="redoPreview()">${doneStages.map((s, i) => `<option value="${s}" ${i === doneStages.length - 1 ? "selected" : ""}>${LABEL[s]}</option>`).join("")}</select>
       <button class="btn" ${running || !any ? "disabled" : ""} onclick="redo()">Redo from here</button></span>
       <button class="btn" ${running || !info.timeline ? "disabled" : ""} onclick="run('render')" title="Rebuild the video from the finished panels, voice and music. No AI calls, free.">Rebuild video only</button>
@@ -597,8 +598,8 @@ async function redo() {
   await run(from);
 }
 function tryStep(id, d) {
-  const qa = state.info.qa?.[id], n = (qa?.tries ?? []).filter((t) => t.file).length;
-  const cur = state.tries[id] ?? (qa.chosen - 1);
+  const qa = state.info.qa?.[id], tries = (qa?.tries ?? []).filter((t) => t.file), n = tries.length;
+  const cur = state.tries[id] ?? Math.max(0, tries.findIndex((t) => t.n === qa.chosen));
   state.tries[id] = Math.max(0, Math.min(n - 1, cur + d));
   // keep unsaved edits and the scroll position: the storyboard is re-drawn
   const keep = {}, main = $("#main"), top = main.scrollTop;
@@ -681,7 +682,7 @@ function tabBoard() {
       <span><b style="font-size:20px;color:var(--red2)">${qs.rejected}</b> <span class="muted">images rejected</span></span>
       <span><b style="font-size:20px">${qs.redraws}</b> <span class="muted">redraws</span></span>
       ${qs.fixed ? `<span><b style="font-size:20px">${qs.fixed}</b> <span class="muted">fixed</span></span>` : ""}
-      ${qs.belowStandard.length ? `<span class="muted">⚠ kept below standard: ${qs.belowStandard.map(esc).join(", ")}</span>` : ""}
+      ${qs.belowStandard.length ? `<span class="muted">⚠ blocked by strict QA: ${qs.belowStandard.map(esc).join(", ")}</span>` : ""}
       ${Object.keys(qs.reasons).length ? `<span class="muted">reasons: ${Object.entries(qs.reasons).map(([k, n]) => `${esc(k)} ${n}`).join(", ")}</span>` : ""}
     </div>` : "";
   const now = currentStage(info);
@@ -694,16 +695,16 @@ function tabBoard() {
     const qa = info.qa?.[s.id];
     const qaTag = qa ? `<span class="qa ${qa.passed ? "" : "bad"}" title="${esc((qa.issues.join(", ") + " " + qa.notes).trim())}">${qa.passed ? "✓" : "⚠"} QA ${qa.score ?? "?"}/10${qa.attempts > 1 ? ` · ${qa.attempts} tries` : ""}</span>` : "";
     const tries = qa?.tries?.filter((t) => t.file) ?? [];
-    const browse = tries.length > 1;
-    const at = browse ? Math.min(state.tries[s.id] ?? (qa.chosen - 1), tries.length - 1) : 0;
+    const browse = tries.length > 0 && (tries.length > 1 || !qa.passed);
+    const at = browse ? Math.max(0, Math.min(state.tries[s.id] ?? Math.max(0, tries.findIndex((t) => t.n === qa.chosen)), tries.length - 1)) : 0;
     const t = browse ? tries[at] : null;
     const shown = t ? `/files/${state.current}/${t.file}?v=${t.v}` : img;
     return `<div class="shot">
       <div class="img ${shown ? "" : "none"}" ${shown ? `style="background-image:url('${shown}')" onclick="zoom('${shown}')"` : ""}>
         ${shown ? "" : pending}${browse ? `<button class="tryarrow l" ${at === 0 ? "disabled" : ""} onclick="event.stopPropagation();tryStep('${s.id}',-1)">‹</button><button class="tryarrow r" ${at === tries.length - 1 ? "disabled" : ""} onclick="event.stopPropagation();tryStep('${s.id}',1)">›</button>
-        <div class="trycap ${t.n === qa.chosen ? "used" : t.pass ? "ok" : "bad"}">try ${at + 1}/${tries.length} · ${t.n === qa.chosen ? "✓ in the film" : t.pass ? "passed" : "✗ rejected"}${t.score != null ? ` · ${t.score}/10` : ""}${t.issues.length ? ` · ${esc(t.issues.join(", "))}` : ""}</div>` : ""}<span class="tag">${s.id.replace("shot_", "#")}${dur ? ` · ${dur.toFixed(1)}s` : ""}</span>${qaTag}</div>
+        <div class="trycap ${qa.passed && t.n === qa.chosen ? "used" : t.pass ? "ok" : "bad"}">try ${at + 1}/${tries.length} · ${qa.passed && t.n === qa.chosen ? "✓ in the film" : t.pass ? "passed" : "✗ rejected / not in film"}${t.score != null ? ` · ${t.score}/10` : ""}${t.issues.length ? ` · ${esc(t.issues.join(", "))}` : ""}</div>` : ""}<span class="tag">${s.id.replace("shot_", "#")}${dur ? ` · ${dur.toFixed(1)}s` : ""}</span>${qaTag}</div>
       <div class="body">
-        ${t ? `<div class="tryinfo"><b>Art check, try ${at + 1}:</b> ${esc(t.notes || (t.pass ? "looks right" : "rejected"))}${t.error ? ` <span class="muted">(${esc(t.error)})</span>` : ""}${t.mode ? ` <span class="muted">· drawn with ${esc({ sheet: "all references", "single-ref": "main character only", "style-ref": "style reference", text: "text only" }[t.mode] || t.mode)}</span>` : ""}${tries[at + 1]?.fix ? `<div class="muted" style="margin-top:3px">→ fix for try ${at + 2}: ${esc(tries[at + 1].fix)}</div>` : ""}</div>` : ""}
+        ${t ? `<div class="tryinfo"><b>Art check, try ${at + 1}:</b> ${esc(t.notes || (t.pass ? "looks right" : "rejected"))}${t.error ? ` <span class="muted">(${esc(t.error)})</span>` : ""}${t.strategy ? ` <span class="muted">· ${esc(t.strategy)}</span>` : ""}${t.criteria ? `<div class="muted">${Object.entries(t.criteria).map(([k,v]) => `${esc(k)} ${v}/10`).join(" · ")}</div>` : ""}${t.mode ? ` <span class="muted">· drawn with ${esc({ sheet: "all references", "single-ref": "main character only", "style-ref": "style reference", text: "text only" }[t.mode] || t.mode)}</span>` : ""}${tries[at + 1]?.fix ? `<div class="muted" style="margin-top:3px">→ fix for try ${at + 2}: ${esc(tries[at + 1].fix)}</div>` : ""}</div>` : ""}
         <div class="meta">${LOOP_ICON[s.loop] ? `<b style="color:var(--paper)">${LOOP_ICON[s.loop]}</b>${s.question ? ` <span title="${esc(s.question)}">${esc(s.question.slice(0, 48))}</span>` : ""}<br>` : ""}${esc(s.shotType)} · ${esc(s.camera)}${s.effects.length ? " · " + s.effects.join(", ") : ""}${s.transition === "fade" ? " · fade" : ""}${s.characters.length ? "<br>👤 " + s.characters.join(", ") : ""}</div>
         <div><label>Narration</label><textarea class="narr" id="n_${s.id}" placeholder="(silent beat)">${esc(s.narration)}</textarea></div>
         <div><label>Panel</label><textarea id="v_${s.id}">${esc(s.visual)}</textarea></div>

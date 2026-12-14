@@ -115,17 +115,17 @@ export function panelPrompt(
   mode: PanelMode | boolean,
   fix?: string,
   /** References sent as separate images (image 1, image 2, ...) instead of one glued sheet. */
-  refs: { separate?: boolean; withLocation?: boolean } = {},
+  refs: { separate?: boolean; withLocation?: boolean; reframe?: boolean } = {},
 ) {
   const m: PanelMode = mode === true ? "sheet" : mode === false ? "text" : mode;
   const parts = [
     styleClause(style),
-    `${SHOT_WORDS[shot.shotType]}`,
+    refs.reframe ? "" : `${SHOT_WORDS[shot.shotType]}`,
     shot.angle ? `camera: ${withoutPanelWords(shot.angle)}` : "",
     shot.loop === "hook" || shot.id === "shot_001" ? hookClause(style) : "",
     withoutPanelWords(shot.visual),
     shot.acting ? `acting: ${withoutPanelWords(shot.acting)}` : "",
-    chars.length && !(shot.loop === "hook" || shot.id === "shot_001") ? DYNAMIC_POSE : "",
+    chars.length && !refs.reframe && !(shot.loop === "hook" || shot.id === "shot_001") ? DYNAMIC_POSE : "",
     shot.mood ? `mood: ${shot.mood}` : "",
     shot.effects.includes("flashback") ? "soft hazy flashback, lighter screentones, faded edges" : "",
     chars.length ? `featuring ${chars.map((c) => c.prompt).join("; ")}` : "no people unless described",
