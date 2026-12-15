@@ -1,5 +1,5 @@
 import React from "react";
-import { AbsoluteFill, Easing, Img, interpolate, random, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, Easing, Img, OffthreadVideo, interpolate, random, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 import type { ShotLayout } from "./layout.js";
 import { ActionLines, Dust, Flash, Grain, Halftone, Paper, Rain, SpeedLines, Vignette } from "./effects.js";
 import type { ArtStyle } from "../styles.js";
@@ -150,7 +150,10 @@ export const ShotView: React.FC<{ l: ShotLayout; mono: boolean; accent?: string;
     .join(" ");
 
   const glitchOn = fx.has("glitch") && (f - lead < 10 || random(`g${shot.id}${Math.floor(f / 3)}`) > 0.88);
-  const src = staticFile(shot.image);
+  // "Add animations": the clip plays from the start of the shot (its frame 0 is the panel), then its last frame holds
+  const clipFrames = shot.video ? Math.round((shot.videoSeconds ?? 3) * fps) : 0;
+  const playing = Boolean(shot.video) && raw < clipFrames;
+  const src = staticFile(shot.video && shot.hold && !playing ? shot.hold : shot.image);
   if (art.texture.boil) {
     // hand-drawn "line boil": the drawing jitters slightly every few frames
     const k = Math.floor(raw / 4);
@@ -169,7 +172,7 @@ export const ShotView: React.FC<{ l: ShotLayout; mono: boolean; accent?: string;
 
   return (
     <AbsoluteFill style={{ overflow: "hidden", background: "#000", ...wrap }}>
-      <Img src={src} style={imgStyle} />
+      {playing ? <OffthreadVideo src={staticFile(shot.video!)} muted style={imgStyle} /> : <Img src={src} style={imgStyle} />}
       {glitchOn && (
         <>
           <Img src={src} style={{ ...imgStyle, transform: `${transform} translateX(1.2%)`, mixBlendMode: "screen", opacity: 0.55, filter: "sepia(1) saturate(9) hue-rotate(-50deg)" }} />

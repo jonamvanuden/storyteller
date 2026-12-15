@@ -38,6 +38,8 @@ export async function renderWithRemotion(project: Project, tl: Timeline, opts: R
     for (const s of tl.shots) {
       await copy(s.image);
       if (s.audio) await copy(s.audio);
+      if (s.video) await copy(s.video);
+      if (s.hold) await copy(s.hold);
     }
     let music: string | null = null;
     if (opts.music) {

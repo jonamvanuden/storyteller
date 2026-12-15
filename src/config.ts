@@ -109,6 +109,18 @@ export interface StorytellerConfig {
   retentionRewrite: boolean;
   /** Rewrite only the opening so the first sentence states the premise and the impossible detail (default on). */
   hookRewrite: boolean;
+  /** "Add animations": turn a few panels into short clips with Wan 2.2 14B image-to-video on your PC (always shot 1). */
+  animate: boolean;
+  /** How many panels become clips (shot 1 + the most dynamic later ones). */
+  animateCount: number;
+  /** Seconds per clip. */
+  animateSeconds: number;
+  /** The video server on your PC (the serverless_klein4b server, same address as the images by default). */
+  animateBaseUrl: string;
+  /** Size Wan renders at (scaled up at render time). */
+  animateSize: string;
+  /** One clip may take at most this long (the first one also loads the 14B models). */
+  animateTimeoutMs: number;
 }
 
 export type Quality = "low" | "medium" | "high";
@@ -214,6 +226,9 @@ export function isRunpodUrl(url: string) {
   return /\.runpod\.(ai|net|io)\b/i.test(url);
 }
 
+/** Wan 2.2 14B's 480p sizes per film shape (fits a 24 GB GPU; the renderer scales the clip up). */
+export const ANIMATE_SIZES: Record<Orientation, string> = { vertical: "480x832", landscape: "832x480", square: "640x640" };
+
 /** Art-check redraws per panel when images run on your own RunPod / local server. */
 export const RUNPOD_QA_RETRIES = 7;
 
@@ -303,6 +318,12 @@ export function loadConfig(overrides: Partial<StorytellerConfig> = {}): Storytel
     maxShots: e("STORYTELLER_MAX_SHOTS") ? Number(env.STORYTELLER_MAX_SHOTS) : null,
     retentionRewrite: e("STORYTELLER_REWRITE") === "1",
     hookRewrite: e("STORYTELLER_HOOK") !== "0",
+    animate: e("STORYTELLER_ANIMATE") === "1",
+    animateCount: Number(e("STORYTELLER_ANIMATE_COUNT") ?? 3),
+    animateSeconds: Number(e("STORYTELLER_ANIMATE_SECONDS") ?? 3),
+    animateBaseUrl: e("STORYTELLER_LOCAL_VIDEO_URL") ?? servers.pc,
+    animateSize: e("STORYTELLER_ANIMATE_SIZE") ?? ANIMATE_SIZES[orientation],
+    animateTimeoutMs: Number(e("STORYTELLER_ANIMATE_TIMEOUT_S") ?? 1800) * 1000,
     ...o,
   };
   cfg.quality = quality;

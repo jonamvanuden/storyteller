@@ -2,6 +2,7 @@ import type { StorytellerConfig } from "../config.js";
 import { getArtStyle } from "../styles.js";
 import { firstSentence } from "./script-doctor.js";
 export { captionAfterOpener } from "../remotion/opener.js";
+import type { AnimationClip } from "./animator.js";
 import type { CameraPreset, Effect, NarrationClip, Shot, StoryBible, Storyboard, Style, Timeline, Transition } from "../types.js";
 
 /** Pause after narration so lines can land before the cut. */
@@ -11,6 +12,8 @@ export interface EditContext {
   bible?: StoryBible | null;
   style?: Style | null;
   script?: string;
+  /** "Add animations": the clips made for this film (shots/anim). */
+  animations?: AnimationClip[];
 }
 
 /**
@@ -29,8 +32,10 @@ export function editTimeline(
   const shots = shotsIn.map((s) => {
     const clip = clips.find((c) => c.shotId === s.id);
     const speech = clip?.file ? clip.duration : 0;
-    const duration = round(Math.max(s.minDuration, speech ? speech + TAIL_PAD : 0));
-    const shot = {
+    const anim = ctx.animations?.find((a) => a.shotId === s.id);
+    // an animated shot lasts at least as long as its clip, so the whole insert plays
+    const duration = round(Math.max(s.minDuration, speech ? speech + TAIL_PAD : 0, anim?.seconds ?? 0));
+    const shot: Timeline["shots"][number] = {
       id: s.id,
       start: round(t),
       duration,
@@ -43,6 +48,7 @@ export function editTimeline(
       speech: round(speech),
       shotType: s.shotType,
       loop: s.loop,
+      ...(anim ? { video: anim.file, videoSeconds: round(anim.seconds), hold: anim.hold } : {}),
     };
     t += duration;
     return shot;

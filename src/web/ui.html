@@ -196,6 +196,7 @@ async function health() {
     state.artStyles = h.artStyles || [];
     state.runpod = h.runpod || { configured: false, default: false };
     state.music = h.music || { default: "local", url: "http://127.0.0.1:8000" };
+    state.animate = h.animate || { url: "http://127.0.0.1:8000" };
     state.imageServers = h.imageServers || { pc: "http://127.0.0.1:8000", runpod: null, default: "pc" };
     paintNotify();
     state.library = h.library || { count: 0, dir: "", default: false };
@@ -263,6 +264,8 @@ function settingsForm(s = {}) {
       <div class="toggles">
         ${toggle("sTitle", s.titleCard !== false, "Opening narration overlay", "Only the first narration sentence appears in large text from frame zero through shot 1. No title, hook question or other captions during that shot. Normal captions resume in shot 2.")}
         ${toggle("sCaptions", s.captions !== false, "Narration captions", "The narrator's words appear on screen in manga text boxes, word by word.")}
+        ${toggle("sAnimate", s.animate === true, "Add animations",
+          `Three panels become 3-second animated clips: always the first shot, plus the two most dynamic later shots. Made locally with Wan 2.2 14B image-to-video on your PC (${esc(state.animate?.url || "http://127.0.0.1:8000")}), no cost; a few minutes per clip. The first frame of each clip is the panel itself, so the film still opens hard on the first image. Remotion renderer only.`)}
         ${toggle("sStepped", s.motion === "stepped", "Stepped motion", "Camera moves in small jumps like limited TV anime instead of gliding smoothly. ffmpeg only.", `id="steppedBox"`)}
       </div>
     </div>
@@ -365,6 +368,7 @@ function readSettings() {
     engine: $("#sEngine").value,
     titleCard: $("#sTitle").checked,
     qa: $("#sQa").checked,
+    animate: $("#sAnimate").checked,
     imageProvider: $("#sImageGen").value === "deepinfra" ? "deepinfra" : "local",
     imageServer: $("#sImageGen").value === "runpod" ? "runpod" : $("#sImageGen").value === "local" ? "pc" : undefined,
     imageFallbackMinutes: $("#sFallback") ? Number($("#sFallback").value) || 0 : undefined,
@@ -762,7 +766,7 @@ function tabSettings() {
     ${info.originalScript ? `<details><summary class="muted" style="cursor:pointer">Show original script</summary><pre class="log" style="white-space:pre-wrap;font-family:Georgia,serif;font-size:14px">${esc(info.originalScript)}</pre></details>` : ""}
     <div class="row"><button class="btn" onclick="saveScript()">Save script</button><span class="muted" style="font-size:12px">After changing the script, re-run from <b>analyze</b>.</span></div>
     <h2>Settings</h2><div class="form">${settingsForm(info.settings || {})}</div>
-    <div class="row"><button class="btn" onclick="saveSettings()">Save settings</button><span class="muted" style="font-size:12px">Look → re-run from style · voice/speed → from narrate · art style → re-run from style · rewrite → re-run from analyze · pacing → from storyboard · format/renderer/captions/volume → re-render · camera &amp; FX → re-run from timeline · music choice → Resume.</span></div>
+    <div class="row"><button class="btn" onclick="saveSettings()">Save settings</button><span class="muted" style="font-size:12px">Look → re-run from style · voice/speed → from narrate · art style → re-run from style · rewrite → re-run from analyze · pacing → from storyboard · format/renderer/captions/volume → re-render · camera &amp; FX → re-run from timeline · music choice → Resume · animations → Resume.</span></div>
   </div>`;
   musicModeChanged(); engineChanged(); artChanged();
 }

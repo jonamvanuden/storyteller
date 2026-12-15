@@ -10,6 +10,7 @@ import { storyboard } from "./directors/storyboard-director.js";
 import { drawPanelWith, type PanelContext } from "./directors/panel-artist.js";
 import { drawPanelUntilAccepted, requiredPanelVersion, type QAReport } from "./directors/continuity-supervisor.js";
 import { editTimeline, hookLine } from "./directors/film-editor.js";
+import { ANIM_DIR, ANIM_MANIFEST, animateShots, type Animations } from "./directors/animator.js";
 import { renderTimeline } from "./engine/render.js";
 import { renderWithRemotion } from "./engine/remotion.js";
 import { MusicLibrary, pickTrack } from "./music-library.js";
@@ -96,7 +97,7 @@ const STAGE_INFO: Record<Stage, string> = {
   render: "rendering the final video",
 };
 
-const KIND_ICON: Record<CallEvent["kind"], string> = { llm: "🧠", vision: "👁", image: "🖼", edit: "🎨", voice: "🎙", music: "🎵" };
+const KIND_ICON: Record<CallEvent["kind"], string> = { llm: "🧠", vision: "👁", image: "🖼", edit: "🎨", voice: "🎙", music: "🎵", video: "🎬" };
 
 const fmtTime = (ms: number) => (ms < 60_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.floor(ms / 60_000)}m${String(Math.round((ms % 60_000) / 1000)).padStart(2, "0")}s`);
 const shortModel = (m: string) => m.split("/").pop() ?? m;
@@ -157,7 +158,7 @@ export class Production {
   private _di?: DeepInfra;
   private log: (m: string) => void;
   /** API usage of this Production instance. */
-  readonly stats: RunStats = { calls: { llm: 0, vision: 0, image: 0, edit: 0, voice: 0, music: 0 }, failed: 0, cost: 0, apiMs: 0, qa: emptyQA() };
+  readonly stats: RunStats = { calls: { llm: 0, vision: 0, image: 0, edit: 0, voice: 0, music: 0, video: 0 }, failed: 0, cost: 0, apiMs: 0, qa: emptyQA() };
 
   constructor(
     dir: string,
@@ -247,6 +248,7 @@ export class Production {
     this.log(`🎬 ${this.project.id} · art style ${art.label} · quality ${c.quality} · pacing ${c.pacing} · ${c.width}×${c.height} · renderer ${c.engine}`);
     this.log(`   🖼 image generation: ${imageGenLabel(c)}`);
     if (c.musicMode === "ai" || c.musicMode === "library") this.log(`   🎵 music generation: ${musicGenLabel(c)}`);
+    if (c.animate) this.log(`   🎞 animations: ${c.animateCount} × ${c.animateSeconds}s (shot 1 + the most dynamic shots), Wan 2.2 14B on your PC (${c.animateBaseUrl})`);
     this.log(`   models: director ${shortModel(c.llmModel)} · images ${shortModel(c.imageModel)}${c.imageProvider === "local" ? ` (local @ ${c.imageBaseUrl})` : ""} · characters ${c.editModel ? shortModel(c.editModel) : "off"} · voice ${shortModel(c.ttsModel)} (${c.voice}) · music ${c.musicMode === "ai" ? shortModel(c.musicModel) : c.musicMode} · art check ${c.qa ? `${shortModel(c.qaModel)}, ${c.qaRetries} redraws per round, automatic repair until accepted` : "off"}`);
   }
 
@@ -286,6 +288,7 @@ export class Production {
         this.log("  🔎 Rechecking existing panels against the strict QA gate");
       }
     }
+    if (!opts.from) await this.syncAnimations(toIdx);
     const t0 = Date.now();
     this.header();
     for (let i = fromIdx; i <= toIdx; i++) {
@@ -314,6 +317,31 @@ export class Production {
     }
     this.summary(Date.now() - t0);
     return this.project.has(OUTPUT.render) ? this.project.p(OUTPUT.render) : null;
+  }
+
+  /**
+   * "Add animations" switched on for a film whose panels are done (or a clip failed last time): reopen the panels
+   * stage, which skips every accepted panel and only makes the missing clips. Switched off: re-edit without them.
+   */
+  private async syncAnimations(toIdx: number) {
+    const p = this.project;
+    if (toIdx < STAGES.indexOf("panels") || !p.has(OUTPUT.panels)) return;
+    if (this.cfg.animate) {
+      const m = p.has(ANIM_MANIFEST) ? await p.readJson<Animations>(ANIM_MANIFEST).catch(() => null) : null;
+      if (m && !m.failed.length) return;
+      await p.remove(OUTPUT.panels);
+      await p.remove(OUTPUT.timeline);
+      await p.remove(OUTPUT.render);
+      this.log(m ? `  🎞 retrying ${m.failed.length} animation${m.failed.length === 1 ? "" : "s"} that failed last time` : "  🎞 adding animations to the finished panels");
+      return;
+    }
+    if (!p.has(OUTPUT.timeline)) return;
+    const tl = await p.readJson<Timeline>(OUTPUT.timeline).catch(() => null);
+    if (tl?.shots.some((s) => s.video)) {
+      await p.remove(OUTPUT.timeline);
+      await p.remove(OUTPUT.render);
+      this.log("  🎞 animations are off: re-editing the film without them");
+    }
   }
 
   /** Delete a stage's output and everything that depends on it (see DEPENDS_ON). */
@@ -347,11 +375,15 @@ export class Production {
     await this.project.remove(OUTPUT.panels);
     await this.project.remove(`shots/${id}.png`);
     await this.project.remove(`shots/.qa/${id}.json`);
+    // its clip was made from the old panel
+    await this.project.remove(`${ANIM_DIR}/${id}.mp4`);
+    await this.project.remove(`${ANIM_DIR}/${id}.last.png`);
     const accepted = await this.drawShot(shot, await this.panelContext());
     if (!accepted) {
       await this.project.remove(OUTPUT.panels);
       throw new Error("Image generation or QA unavailable for " + id + "; no unverified panel was accepted.");
     }
+    // an animated shot gets its clip again from the panels stage on the next run (shots/.done is gone)
     if (this.cfg.qa) this.log(`  🔎 art check: ${qaLine(this.stats.qa)}`);
     if (opts.narration && this.project.has("narration.json")) {
       const clips = await this.project.readJson<NarrationClip[]>("narration.json");
@@ -510,6 +542,11 @@ export class Production {
           await p.remove(OUTPUT.render);
           throw new Error("Image generation or QA unavailable for " + blocked.sort().join(", ") + "; no unverified panel was accepted.");
         }
+        // right after the panels, while the GPU is ours: a few of them become short clips
+        if (this.cfg.animate) {
+          await animateShots(this.di, p, board.shots, await this.style().catch(() => null), this.cfg, this.log, () => this.stopRequested);
+          if (this.stopRequested) throw new StoppedError();
+        }
         await p.write("shots/.done", new Date().toISOString());
         break;
       }
@@ -525,16 +562,18 @@ export class Production {
       case "timeline": {
         const board = await p.readJson<Storyboard>("storyboard.json");
         const clips = await p.readJson<NarrationClip[]>("narration.json");
+        const anim = this.cfg.animate && p.has(ANIM_MANIFEST) ? await p.readJson<Animations>(ANIM_MANIFEST).catch(() => null) : null;
         const tl = editTimeline(p.id, board, clips, this.cfg, {
           bible: await this.bible().catch(() => null),
           style: await this.style().catch(() => null),
           script: await p.readText("script.txt"),
+          animations: anim?.clips.filter((c) => p.has(c.file) && p.has(c.hold)),
         });
         await p.writeJson("timeline.json", tl);
         this.log(`  ⏱ ${tl.shots.length} shots · ${tl.duration.toFixed(1)}s · ${getArtStyle(tl.artStyle).label} texture`);
         for (const s of tl.shots) {
           const at = `${Math.floor(s.start / 60)}:${(s.start % 60).toFixed(1).padStart(4, "0")}`;
-          this.log(`  ${at} ${s.id.replace("shot_", "#")} ${s.duration.toFixed(1)}s · ${s.transition} → ${s.camera}${s.effects.length ? ` · fx ${s.effects.join(", ")}` : ""}`);
+          this.log(`  ${at} ${s.id.replace("shot_", "#")} ${s.duration.toFixed(1)}s · ${s.transition} → ${s.camera}${s.effects.length ? ` · fx ${s.effects.join(", ")}` : ""}${s.video ? ` · 🎞 ${s.videoSeconds?.toFixed(1)}s clip` : ""}`);
         }
         break;
       }
@@ -564,6 +603,7 @@ export class Production {
             this.log(`  ⚠ Remotion render failed, falling back to ffmpeg: ${(e as Error).message.split("\n")[0]}`);
           }
         }
+        if (tl.shots.some((s) => s.video)) this.log("  ⚠ the ffmpeg renderer shows animated shots as stills: animations play with Remotion");
         const out = await renderTimeline(p, tl, {
           motion: getArtStyle(tl.artStyle).stepped ? "stepped" : this.cfg.motion,
           captions: this.cfg.captions,

@@ -18,7 +18,7 @@ export type ContentPart = { type: "text"; text: string } | { type: "image_url"; 
 
 /** One API call, for logging and the cost summary. */
 export interface CallEvent {
-  kind: "llm" | "vision" | "image" | "edit" | "voice" | "music";
+  kind: "llm" | "vision" | "image" | "edit" | "voice" | "music" | "video";
   model: string;
   label: string;
   ms: number;
@@ -644,6 +644,24 @@ export class DeepInfra {
       return { audio: Buffer.from(await dl.arrayBuffer()), cost };
     }
     return { audio: Buffer.from(audio.replace(/^data:[^;]+;base64,/, ""), "base64"), cost };
+  }
+
+  /**
+   * "Add animations": one short clip from a panel (frame 0 = the panel) with Wan 2.2 14B image-to-video on your PC
+   * (the serverless_klein4b server, POST /v1/videos/generations). No key, no cost. Returns MP4 bytes.
+   */
+  async animateImage(image: Buffer, prompt: string, opts: { seconds: number; size: string; seed?: number; label?: string }): Promise<{ video: Buffer; seconds: number }> {
+    const label = opts.label ?? "animation";
+    return this.timed("video", "Wan 2.2 14B I2V (your PC)", label, async () => {
+      const target = { base: this.cfg.animateBaseUrl, key: "", name: "video server on your PC", timeoutMs: this.cfg.animateTimeoutMs };
+      const body = { prompt, image: `data:image/png;base64,${image.toString("base64")}`, size: opts.size, seconds: opts.seconds, ...(opts.seed !== undefined ? { seed: opts.seed } : {}) };
+      const res = await this.request("/v1/videos/generations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, 2, target);
+      const j = (await res.json()) as { data?: { b64_json?: string }[]; seconds?: number };
+      const b64 = j.data?.[0]?.b64_json;
+      if (!b64) throw new Error("video response had no clip");
+      const seconds = Number(j.seconds) > 0 ? Number(j.seconds) : opts.seconds;
+      return { value: { video: Buffer.from(b64, "base64"), seconds }, note: `${opts.size} · ${seconds.toFixed(1)}s` };
+    });
   }
 
   /** The narrator. Returns WAV bytes. */

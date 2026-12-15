@@ -212,6 +212,15 @@ runs ACE-Step 1.5 turbo in ComfyUI: free, no key. It needs the ACE-Step 1.5 file
 `qwen_0.6b_ace15`, `qwen_1.7b_ace15`, `ace_1.5_vae`; see the worker's README). `STORYTELLER_LOCAL_MUSIC_URL` points it
 elsewhere; `STORYTELLER_MUSIC_PROVIDER=deepinfra` makes DeepInfra the default. The film log shows `🎵 music generation: …`.
 
+**Add animations.** The studio checkbox (or `--animate`) turns three panels into 3-second clips right after the panels are
+drawn: always shot 1, plus the most dynamic shot in each half of the rest of the film (action cameras and effects, words of
+movement). Each clip is made from its panel by Wan 2.2 14B image-to-video on the same
+[serverless_klein4b](https://github.com/jonamvanuden/serverless_klein4b) server on your PC (`POST /v1/videos/generations`,
+480×832, 16 fps); the panel is the clip's frame 0, so the film still opens hard on the first image. The clip plays from the
+start of its shot and its last frame holds for the rest; an animated shot lasts at least as long as its clip. Clips are not
+art-checked. A clip that fails leaves its shot a still and Resume tries it again; ticking the box on a finished film makes only
+the clips and re-renders. Files: `shots/anim/`. Remotion only (ffmpeg shows the stills).
+
 **The first shot** is the thumbnail and decides whether anyone stays. The storyboard director must build it around the
 story's premise (its central object or situation) and one burning question, and writes a 2–6 word `hookText` for it.
 The renderer shows the title and that hook question from frame 0 for the whole first shot (Title + hook question

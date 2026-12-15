@@ -50,6 +50,8 @@ Options
   --no-title               disable the opening narration overlay
   --stepped                limited-animation "manga" camera (ffmpeg engine)
   --no-captions            don't burn narration captions
+  --animate                add animations: shot 1 + the 2 most dynamic shots become 3 s clips (Wan 2.2 14B on your PC,
+                           STORYTELLER_LOCAL_VIDEO_URL, default the local image server)
   --no-qa                  skip the continuity supervisor (vision check + redraw of off-style panels)
   --qa-retries <n>         redraws per failed panel, default 2
   --concurrency <n>        parallel API calls, default 3
@@ -93,6 +95,7 @@ async function main() {
       engine: { type: "string" },
       "no-title": { type: "boolean" },
       "no-captions": { type: "boolean" },
+      animate: { type: "boolean" },
       "no-qa": { type: "boolean" },
       "qa-retries": { type: "string" },
       concurrency: { type: "string" },
@@ -139,6 +142,7 @@ async function main() {
     engine: v.engine === "ffmpeg" || v.engine === "remotion" ? v.engine : undefined,
     titleCard: v["no-title"] ? false : undefined,
     captions: v["no-captions"] ? false : undefined,
+    animate: v.animate ? true : undefined,
     qa: v["no-qa"] ? false : undefined,
     qaRetries: num(v["qa-retries"]),
     concurrency: num(v.concurrency),

@@ -40,7 +40,7 @@ interface Job {
   listeners: Set<http.ServerResponse>;
 }
 
-const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "pacing", "maxShots", "retentionRewrite", "hookRewrite", "artStyle", "imageProvider", "imageServer", "imageFallbackMinutes", "musicProvider"] as const;
+const SETTING_KEYS = ["styleHint", "voice", "speechSpeed", "width", "height", "motion", "captions", "targetSeconds", "musicVolume", "musicMode", "musicHint", "engine", "titleCard", "qa", "pacing", "maxShots", "retentionRewrite", "hookRewrite", "artStyle", "imageProvider", "imageServer", "imageFallbackMinutes", "musicProvider", "animate"] as const;
 /** Defaults for NEW Studio films; explicit settings and existing projects stay unchanged. */
 const NEW_FILM_DEFAULTS = { speechSpeed: 1.2, retentionRewrite: true, hookRewrite: true, musicVolume: 0.5 } as const;
 const MUSIC_KEYS = ["musicMode", "musicHint", "music"] as const;
@@ -246,6 +246,7 @@ export function createStudio(opts: StudioOptions) {
         })(),
         // the "Music generation" dropdown: ACE-Step on your PC (same server as the images) or DeepInfra
         music: { default: defaultMusicProvider(), url: process.env.STORYTELLER_LOCAL_MUSIC_URL || imageServerUrls().pc },
+        animate: { url: process.env.STORYTELLER_LOCAL_VIDEO_URL || imageServerUrls().pc },
         library: await (async () => {
           const c = loadConfig(opts.baseConfig ?? {});
           const tracks = await new MusicLibrary(c.musicLibrary).list();
@@ -340,6 +341,11 @@ export function createStudio(opts: StudioOptions) {
           for (const k of ["styleHint", "musicHint", "targetSeconds", "maxShots"]) if (body[k] === "" || body[k] === null) delete next[k];
           if (next.musicMode !== "file") delete next.music;
           await p.writeJson("settings.json", next);
+          // "Add animations" toggled: the edit changes; the next run adds the missing clips or drops them
+          if (Boolean(old.animate) !== Boolean(next.animate)) {
+            if (job(id).running) throw new HttpError(409, "busy");
+            await production(id).invalidate("timeline");
+          }
           const musicChanged = MUSIC_KEYS.some((k) => JSON.stringify(old[k]) !== JSON.stringify(next[k]));
           if (musicChanged) {
             if (job(id).running) throw new HttpError(409, "busy");
@@ -462,6 +468,7 @@ function pickSettings(input: unknown): Partial<StorytellerConfig> {
   if (out.engine !== undefined && !["remotion", "ffmpeg"].includes(String(out.engine))) delete out.engine;
   if (out.titleCard !== undefined) out.titleCard = Boolean(out.titleCard);
   if (out.qa !== undefined) out.qa = Boolean(out.qa);
+  if (out.animate !== undefined) out.animate = Boolean(out.animate);
   if (out.pacing !== undefined && !["slow", "normal", "fast"].includes(String(out.pacing))) delete out.pacing;
   if (out.maxShots !== undefined) out.maxShots = Math.max(3, Math.min(120, Number(out.maxShots) || 0)) || null;
   if (out.retentionRewrite !== undefined) out.retentionRewrite = Boolean(out.retentionRewrite);

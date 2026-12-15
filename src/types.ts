@@ -182,6 +182,12 @@ export interface TimelineShot {
   speech: number;
   shotType: string;
   loop?: LoopRole;
+  /** "Add animations": an image-to-video clip of this panel (frame 0 = the panel) that plays from the shot's start. */
+  video?: string;
+  /** Length of that clip in seconds. */
+  videoSeconds?: number;
+  /** The clip's last frame: held after the clip ends, so the picture doesn't jump back to the panel. */
+  hold?: string;
 }
 
 export interface Timeline {
